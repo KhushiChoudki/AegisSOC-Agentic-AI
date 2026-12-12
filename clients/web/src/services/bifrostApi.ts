@@ -147,6 +147,7 @@ export interface BifrostVirtualKeyWrite {
     UI (an unknown name comes back as Bifrost's own error), so this is only the
     datalist of suggestions, not a fixed enum. */
 export const COMMON_PROVIDERS = [
+  'groq',
   'anthropic',
   'openai',
   'ollama',

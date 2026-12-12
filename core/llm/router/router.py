@@ -300,8 +300,13 @@ class LLMRouter:
             base_url=f"{self.bifrost_url}/v1",
             api_key="bifrost",  # Bifrost ignores this; per-provider keys are in its config
         )
+        wire_model = (
+            model
+            if model.startswith(f"{provider.provider_type}/")
+            else f"{provider.provider_type}/{model}"
+        )
         kwargs: Dict[str, Any] = {
-            "model": f"{provider.provider_type}/{model}",
+            "model": wire_model,
             "messages": oai_messages,
             "max_tokens": max_tokens,
         }
@@ -388,8 +393,13 @@ class LLMRouter:
             base_url=f"{self.bifrost_url}/v1",
             api_key="bifrost",
         )
+        wire_model = (
+            model
+            if model.startswith(f"{provider.provider_type}/")
+            else f"{provider.provider_type}/{model}"
+        )
         kwargs: Dict[str, Any] = {
-            "model": f"{provider.provider_type}/{model}",
+            "model": wire_model,
             "messages": oai_messages,
             "max_tokens": max_tokens,
             "stream": True,

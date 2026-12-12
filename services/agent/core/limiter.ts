@@ -24,12 +24,39 @@ export function statusOf(error: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
+export function isToolValidationError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /tool call validation failed|not in request\.tools|tool_use_failed|failed to call a function|did not match schema/i.test(
+    msg,
+  );
+}
+
+export function isDailyQuotaError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /tokens per day\s*\(TPD\)|requests per day\s*\(RPD\)/i.test(msg);
+}
+
 function retryAfterMs(error: unknown): number | undefined {
   const headers = (error as { headers?: Record<string, string> }).headers;
   const raw = headers?.["retry-after"];
-  if (raw === undefined) return undefined;
-  const seconds = Number(raw);
-  return Number.isFinite(seconds) ? seconds * 1000 : undefined;
+  if (raw !== undefined) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 65_000);
+  }
+  // Providers like Groq embed "Please try again in 12.705s" in the error body
+  // when the gateway omits or strips the Retry-After header.
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  const secMatch = msg.match(/try again in\s+(\d+(?:\.\d+)?)s\b/i);
+  if (secMatch) {
+    const secs = Number(secMatch[1]);
+    if (Number.isFinite(secs) && secs > 0) return Math.min(secs * 1000 + 2000, 65_000);
+  }
+  const msMatch = msg.match(/try again in\s+(\d+(?:\.\d+)?)ms\b/i);
+  if (msMatch) {
+    const ms = Number(msMatch[1]);
+    if (Number.isFinite(ms) && ms > 0) return Math.min(ms + 1000, 65_000);
+  }
+  return undefined;
 }
 
 // Continuous-refill token bucket. A request larger than the whole bucket is
@@ -97,6 +124,7 @@ export class Limiter {
       } catch (error) {
         const status = statusOf(error);
         if (status === 402) throw new GatewayExhausted((error as Error).message);
+        if (isToolValidationError(error) || isDailyQuotaError(error)) throw error;
         // One more attempt, not three: retrying a ceiling costs a role its whole dispatch
         // in wall clock. A dead socket is the same ceiling with nobody left to answer.
         if (status === undefined || CEILING.has(status)) {

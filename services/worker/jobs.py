@@ -142,22 +142,33 @@ async def _maybe_dispatch_via_router(
     enable_thinking: bool,
     thinking_budget: int,
 ) -> Optional[Dict[str, Any]]:
-    # Returns None when the caller should fall back to ClaudeService. Everything
-    # reaches Bifrost either way; the fallback just keeps ClaudeService's tool loop.
-    if provider_id is None:
+    # When no explicit provider_id is supplied (e.g. daemon triage, analytics
+    # insights, /summarize), route via the default active non-Anthropic provider
+    # if one is configured so Bifrost handles Groq/OpenAI/Ollama cleanly without
+    # requiring an Anthropic key.
+    spec = None
+    try:
+        from core.llm.router.router import (
+            get_default_provider_spec,
+            get_provider_spec,
+        )
+
+        if provider_id is not None:
+            spec = get_provider_spec(provider_id)
+        else:
+            default_spec = get_default_provider_spec()
+            if (
+                default_spec is not None
+                and getattr(default_spec, "provider_type", None) != "anthropic"
+            ):
+                spec = default_spec
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to resolve provider %s: %s", provider_id, exc)
         return None
 
     router = ctx.get("llm_router")
     if router is None:
         logger.debug("llm_router not initialized; falling back to ClaudeService")
-        return None
-
-    try:
-        from core.llm.router.router import get_provider_spec
-
-        spec = get_provider_spec(provider_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to resolve provider %s: %s", provider_id, exc)
         return None
 
     if spec is None:

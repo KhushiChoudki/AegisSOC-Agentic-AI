@@ -45,7 +45,7 @@ CSRF_COOKIE_NAME = "csrf_token"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
-_DEFAULT_EXEMPT = ("/api/webhooks/", "/api/ingest/")
+_DEFAULT_EXEMPT = ("/api/webhooks/", "/api/ingest/", "/internal/")
 
 
 def _parse_exempt_paths(raw: Optional[str]) -> tuple:

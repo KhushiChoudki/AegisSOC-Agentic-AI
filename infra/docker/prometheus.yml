@@ -16,10 +16,10 @@ scrape_configs:
         labels:
           service: soc-daemon
 
-  # Backend API — OTEL PrometheusMetricReader on port 9090
+  # Backend API — FastAPI /metrics endpoint on port 6987
   - job_name: backend
     static_configs:
-      - targets: ["backend:9090"]
+      - targets: ["backend:6987"]
         labels:
           service: backend
 

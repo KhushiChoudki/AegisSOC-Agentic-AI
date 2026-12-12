@@ -287,6 +287,23 @@ _VERTEX_TIERS: Tuple[_TierPattern, ...] = (
     (r"haiku", 0.80, 4.0),
 )
 
+# Groq Cloud pricing tiers (per million tokens USD).
+_GROQ_TIERS: Tuple[_TierPattern, ...] = (
+    (r"gpt-oss-120b", 0.15, 0.60),
+    (r"gpt-oss-safeguard-20b", 0.075, 0.30),
+    (r"gpt-oss-20b", 0.075, 0.30),
+    (r"qwen3", 0.29, 0.59),
+    (r"qwen", 0.29, 0.59),
+    (r"llama-4-maverick", 0.20, 0.60),
+    (r"llama-4-scout", 0.11, 0.34),
+    (r"llama-3\.3-70b", 0.59, 0.79),
+    (r"llama-3\.1-8b", 0.05, 0.08),
+    (r"llama-prompt-guard", 0.05, 0.08),
+    (r"llama", 0.20, 0.60),
+    (r"allam", 0.10, 0.10),
+    (r"whisper|orpheus", 0.10, 0.10),
+)
+
 _TIER_HEURISTIC: Dict[str, Tuple[_TierPattern, ...]] = {
     "anthropic": _ANTHROPIC_TIERS,
     "openai": _OPENAI_TIERS,
@@ -294,6 +311,7 @@ _TIER_HEURISTIC: Dict[str, Tuple[_TierPattern, ...]] = {
     "vertex": _VERTEX_TIERS,
     "gemini": _GEMINI_TIERS,
     "bedrock": _BEDROCK_TIERS,
+    "groq": _GROQ_TIERS,
     "ollama": (),  # always $0 — handled as a separate branch
 }
 
@@ -579,6 +597,11 @@ _FALLBACK_MODELS_BY_PROVIDER: Dict[str, Tuple[str, ...]] = {
         "gpt-4o",
         "gpt-4o-mini",
     ),
+    "groq": (
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
+    ),
     "ollama": (),
 }
 
@@ -603,6 +626,7 @@ _DEFAULT_EXTRA_MODELS: Dict[str, Tuple[str, ...]] = {
         "claude-3-haiku-20240307",
     ),
     "openai": (),
+    "groq": (),
     "ollama": (),
 }
 
@@ -825,6 +849,9 @@ class ModelRegistry:
                 default_anthropic["provider_id"],
                 default_anthropic["default_model"],
             )
+        for p in self._active_providers():
+            if getattr(p, "is_default", False) and getattr(p, "default_model", None):
+                return (p.provider_id, p.default_model)
         return None
 
     # ---- provider helpers ------------------------------------------------

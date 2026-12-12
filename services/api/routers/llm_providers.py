@@ -44,7 +44,7 @@ ROUTER_META = RouterMeta(
     auth=Auth.REQUIRED,
 )
 
-VALID_PROVIDER_TYPES = {"anthropic", "openai", "ollama", "vertex"}
+VALID_PROVIDER_TYPES = {"anthropic", "openai", "ollama", "vertex", "groq"}
 _SLUG_RE = re.compile(r"[^a-z0-9-]+")
 
 ANTHROPIC_FALLBACK_MODELS = list(_FALLBACK_MODELS_BY_PROVIDER["anthropic"])
@@ -398,14 +398,19 @@ async def _probe_provider_connection(
                 resp = await client.get(f"{sanitized.rstrip('/')}/api/tags")
                 resp.raise_for_status()
                 success = True
-        elif provider_type == "openai":
+        elif provider_type in ("openai", "groq"):
             try:
                 # Self-hosted OpenAI-compatible servers (vLLM, LM Studio,
                 # Ollama's /v1) live on localhost/the LAN and are keyless;
                 # allow_loopback lets an admin test them. The route handler is
                 # admin-gated, same as the ollama branch.
+                default_url = (
+                    "https://api.groq.com/openai/v1"
+                    if provider_type == "groq"
+                    else "https://api.openai.com/v1"
+                )
                 safe = validate_provider_url(
-                    base_url or "https://api.openai.com/v1",
+                    base_url or default_url,
                     allow_custom=True,
                     allow_loopback=True,
                 )
@@ -541,13 +546,18 @@ async def discover_models(
             meta = await discovery.fetch_anthropic_models(
                 req.api_key, base_url=req.base_url
             )
-        elif req.provider_type == "openai":
+        elif req.provider_type in ("openai", "groq"):
             # api_key is enforced inside fetch_openai_models — only for the real
-            # OpenAI cloud, so a keyless self-hosted server still discovers.
+            # OpenAI/Groq clouds, so a keyless self-hosted server still discovers.
             # allow_loopback for the same self-hosted case; handler is admin-gated.
+            default_url = (
+                "https://api.groq.com/openai/v1"
+                if req.provider_type == "groq"
+                else None
+            )
             meta = await discovery.fetch_openai_models(
                 req.api_key,
-                base_url=req.base_url,
+                base_url=req.base_url or default_url,
                 organization=req.organization,
                 allow_loopback=True,
             )

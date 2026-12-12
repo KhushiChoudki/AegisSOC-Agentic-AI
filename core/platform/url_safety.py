@@ -14,6 +14,7 @@ DEFAULT_ALLOWED_PROVIDER_HOSTS = frozenset(
     {
         "api.openai.com",
         "api.anthropic.com",
+        "api.groq.com",
         "generativelanguage.googleapis.com",
     }
 )

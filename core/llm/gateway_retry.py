@@ -44,16 +44,32 @@ def retry_after_s(error: BaseException) -> Optional[float]:
     headers = getattr(getattr(error, "response", None), "headers", None) or getattr(
         error, "headers", None
     )
-    if not headers:
-        return None
-    try:
-        raw = headers.get("retry-after")
-    except AttributeError:
-        return None
-    try:
-        return float(raw) if raw is not None else None
-    except (TypeError, ValueError):
-        return None
+    if headers:
+        try:
+            raw = headers.get("retry-after")
+        except AttributeError:
+            raw = None
+        if raw is not None:
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return None
+    import re
+
+    body = _body_of(error) or str(error)
+    sec_match = re.search(r"try again in\s+(\d+(?:\.\d+)?)s\b", body, re.IGNORECASE)
+    if sec_match:
+        try:
+            return min(float(sec_match.group(1)) + 0.5, 65.0)
+        except ValueError:
+            pass
+    ms_match = re.search(r"try again in\s+(\d+(?:\.\d+)?)ms\b", body, re.IGNORECASE)
+    if ms_match:
+        try:
+            return min(float(ms_match.group(1)) / 1000.0 + 0.25, 65.0)
+        except ValueError:
+            pass
+    return None
 
 
 def _body_of(error: BaseException) -> str:

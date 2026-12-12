@@ -88,6 +88,21 @@ class DaemonMetrics:
                 description="Processing batch duration in seconds",
                 unit="s",
             )
+            try:
+                from opentelemetry.metrics import Observation
+
+                meter.create_observable_gauge(
+                    name="soc_daemon_uptime_seconds",
+                    callbacks=[
+                        lambda _opts: [
+                            Observation((utcnow() - self._start_time).total_seconds())
+                        ]
+                    ],
+                    description="Daemon uptime in seconds",
+                    unit="s",
+                )
+            except Exception:
+                pass
         except Exception as _err:
             logger.debug("OTEL instruments unavailable, using in-memory only: %s", _err)
 
@@ -204,6 +219,7 @@ class MetricsServer:
     def __init__(self, config: MetricsConfig):
         self.config = config
         self._start_time = utcnow()
+        self.daemon_metrics = DaemonMetrics()
 
         # Component references (set externally)
         self.poller = None
@@ -217,8 +233,24 @@ class MetricsServer:
     def _health_port(self) -> int:
         return DAEMON_HEALTH_PORT
 
+    async def _handle_prometheus_metrics(
+        self, request: web.Request
+    ) -> web.Response:
+        """Serve Prometheus metrics on port 9090."""
+        try:
+            from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+            payload = generate_latest()
+            # aiohttp expects charset separate from content_type.
+            return web.Response(
+                body=payload,
+                headers={"Content-Type": CONTENT_TYPE_LATEST},
+            )
+        except Exception as exc:
+            return web.Response(text=f"Metrics unavailable: {exc}", status=503)
+
     async def run(self, shutdown_event: asyncio.Event):
-        """Run the health HTTP server."""
+        """Run the health HTTP server (9091) and Prometheus /metrics server (9090)."""
         app = web.Application()
         app.router.add_get("/health", self._handle_health)
         app.router.add_get("/status", self._handle_status)
@@ -230,8 +262,25 @@ class MetricsServer:
         logger.info("Health server starting on port %d", self._health_port)
         await site.start()
 
+        metrics_runner = None
+        try:
+            metrics_app = web.Application()
+            metrics_app.router.add_get("/metrics", self._handle_prometheus_metrics)
+            metrics_runner = web.AppRunner(metrics_app)
+            await metrics_runner.setup()
+            metrics_site = web.TCPSite(metrics_runner, "0.0.0.0", 9090)
+            await metrics_site.start()
+            logger.info("Prometheus metrics server starting on port 9090")
+        except Exception as exc:
+            logger.warning("Could not start Prometheus metrics server on 9090: %s", exc)
+            if metrics_runner is not None:
+                await metrics_runner.cleanup()
+                metrics_runner = None
+
         await shutdown_event.wait()
 
+        if metrics_runner is not None:
+            await metrics_runner.cleanup()
         await runner.cleanup()
         logger.info("Health server stopped")
 

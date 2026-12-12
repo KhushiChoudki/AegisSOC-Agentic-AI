@@ -156,10 +156,14 @@ class AIInsightsService:
             List of insights with recommendations, warnings, and anomalies
         """
         try:
-            # If no API client available, use fallback insights
+            # Prefer LLM gateway whenever either an Anthropic client or an active
+            # default provider is configured; otherwise use static fallback.
             if not self.client:
-                logger.info("No Claude API client - using fallback insights")
-                return self._get_fallback_insights(metrics)
+                from core.llm.router.router import get_default_provider_spec
+
+                if get_default_provider_spec() is None:
+                    logger.info("No LLM provider configured - using fallback insights")
+                    return self._get_fallback_insights(metrics)
 
             # Prepare context for Claude
             context = self._prepare_context(metrics, time_series, time_range)

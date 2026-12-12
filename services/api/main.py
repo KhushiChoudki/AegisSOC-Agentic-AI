@@ -130,9 +130,9 @@ register_exception_handlers(app)
 
 # Instrument FastAPI with OTEL tracing (health + metrics endpoints excluded)
 try:
-    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentation
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
-    FastAPIInstrumentation().instrument_app(
+    FastAPIInstrumentor().instrument_app(
         app,
         excluded_urls="api/health,metrics",
     )

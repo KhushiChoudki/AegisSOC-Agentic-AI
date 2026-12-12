@@ -230,27 +230,32 @@ def _do_init(service_name: str) -> None:
     _tracer_provider = tracer_provider
 
     # --- MeterProvider ---
+    metric_readers = []
     try:
         from opentelemetry.exporter.prometheus import PrometheusMetricReader
 
-        metric_reader = PrometheusMetricReader()
-        logger.debug("Using PrometheusMetricReader on port 9090")
+        metric_readers.append(PrometheusMetricReader())
+        logger.debug("Registered PrometheusMetricReader")
     except Exception:
-        try:
-            from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
-                OTLPMetricExporter,
-            )
-            from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+        pass
 
-            metric_reader = PeriodicExportingMetricReader(
+    try:
+        from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
+            OTLPMetricExporter,
+        )
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+
+        metric_readers.append(
+            PeriodicExportingMetricReader(
                 OTLPMetricExporter(endpoint=endpoint, insecure=True)
             )
-        except Exception:
-            metric_reader = None
+        )
+    except Exception:
+        pass
 
     meter_kwargs: dict = {"resource": resource}
-    if metric_reader is not None:
-        meter_kwargs["metric_readers"] = [metric_reader]
+    if metric_readers:
+        meter_kwargs["metric_readers"] = metric_readers
 
     meter_provider = MeterProvider(**meter_kwargs)
     metrics.set_meter_provider(meter_provider)

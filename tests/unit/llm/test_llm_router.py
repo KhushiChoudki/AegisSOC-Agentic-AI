@@ -719,6 +719,41 @@ async def test_stream_openai_raw_closes_client_on_early_disconnect():
     mock_client.close.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_dispatch_bifrost_does_not_double_prefix_provider():
+    router = LLMRouter(bifrost_url="http://test-bifrost:8080")
+    groq_spec = ProviderSpec(
+        provider_id="groq-default",
+        provider_type="groq",
+        base_url="https://api.groq.com/openai/v1",
+        api_key_ref="llm_provider_groq-default_api_key",
+        default_model="openai/gpt-oss-120b",
+        config={},
+    )
+    fake_resp = SimpleNamespace(
+        choices=[
+            SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=None))
+        ],
+        model="groq/openai/gpt-oss-120b",
+        usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
+    )
+    mock_client = MagicMock()
+    mock_client.close = AsyncMock()
+    mock_client.chat.completions.create = AsyncMock(return_value=fake_resp)
+
+    with patch("openai.AsyncOpenAI", return_value=mock_client):
+        await router.dispatch(
+            provider=groq_spec,
+            messages=[{"role": "user", "content": "hi"}],
+            model="groq/openai/gpt-oss-120b",
+        )
+
+    assert (
+        mock_client.chat.completions.create.call_args.kwargs["model"]
+        == "groq/openai/gpt-oss-120b"
+    )
+
+
 # Dropped with the second schema (#644). Every one asserted something about
 # choosing between two egress paths, and there is one:
 #

@@ -518,6 +518,35 @@ describe("the wire streams", () => {
 
     await expect(turn(surface, { messages: [], tools: [] })).rejects.toThrow(/without sending anything/);
   });
+
+  it("nudges on schema validation errors and strips tools on final fallback even without HTTP status", async () => {
+    const bodies: Body[] = [];
+    const schemaErr = "Tool call validation failed: parameters for tool get_finding did not match schema: errors: [missing properties: 'finding_id']";
+    let calls = 0;
+    const surface = surfaceOf(async (body) => {
+      bodies.push(body);
+      calls += 1;
+      if (calls <= 2) throw new Error(schemaErr);
+      return completion({ role: "assistant", content: "resolved without tools" });
+    });
+
+    const tool = {
+      id: "get_finding",
+      description: "Fetch finding",
+      parameters: { type: "object", required: ["finding_id"], properties: { finding_id: { type: "string" } } },
+    };
+    const res = await turn(surface, {
+      messages: [{ role: "user", content: "check f-1" }],
+      tools: [tool],
+    });
+
+    expect(res.content).toBe("resolved without tools");
+    expect(bodies).toHaveLength(3);
+    expect(JSON.stringify(bodies[1]!.messages)).toContain("Retry with valid arguments");
+    expect(bodies[1]!.tools).toBeDefined();
+    expect(bodies[2]!.tools).toBeUndefined();
+    expect(JSON.stringify(bodies[2]!.messages)).toContain("Tool calling is disabled");
+  });
 });
 
 async function usage(reported: Record<string, unknown>): Promise<TokenCounts> {

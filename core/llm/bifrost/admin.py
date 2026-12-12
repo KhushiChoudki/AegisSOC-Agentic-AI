@@ -562,6 +562,8 @@ def _resolve_row_key(row_dict: Dict[str, Any]) -> Optional[str]:
         return get_secret("ANTHROPIC_API_KEY") or get_secret("CLAUDE_API_KEY")
     if provider_type == "openai":
         return get_secret("OPENAI_API_KEY")
+    if provider_type == "groq":
+        return get_secret("GROQ_API_KEY")
     return None
 
 
@@ -590,8 +592,8 @@ async def _fetch_meta_for_row(
             return None
         return await discovery.fetch_anthropic_models(key, base_url=base_url)
 
-    if provider_type == "openai":
-        # A key is required only for the real OpenAI cloud; a self-hosted
+    if provider_type in ("openai", "groq"):
+        # A key is required only for the real OpenAI/Groq clouds; a self-hosted
         # OpenAI-compatible server (vLLM, LM Studio) on a loopback/private
         # address is keyless. Pass the key through (may be None) and let
         # fetch_openai_models enforce it for the allowlisted cloud host only,
@@ -600,9 +602,12 @@ async def _fetch_meta_for_row(
         # discover-models endpoints, and mirroring the ollama branch below.
         # Without this, a self-hosted provider that discovers fine never syncs
         # into Bifrost. The caller wraps this in try/except and skips on error.
+        effective_base = base_url or (
+            "https://api.groq.com/openai/v1" if provider_type == "groq" else None
+        )
         return await discovery.fetch_openai_models(
             key,
-            base_url=base_url,
+            base_url=effective_base,
             organization=config.get("organization"),
             allow_loopback=True,
         )

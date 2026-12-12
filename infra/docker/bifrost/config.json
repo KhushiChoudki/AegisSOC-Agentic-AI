@@ -87,6 +87,23 @@
           }
         }
       ]
+    },
+    "groq": {
+      "network_config": {
+        "default_request_timeout_in_seconds": 1800,
+        "stream_idle_timeout_in_seconds": 300,
+        "max_retries": 0
+      },
+      "keys": [
+        {
+          "name": "default-groq-key",
+          "weight": 1,
+          "value": "env.GROQ_API_KEY",
+          "models": [
+            "*"
+          ]
+        }
+      ]
     }
   }
 }

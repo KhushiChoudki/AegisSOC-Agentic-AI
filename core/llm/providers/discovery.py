@@ -303,7 +303,13 @@ async def fetch_openai_models(
             mid = m.get("id")
             if not mid:
                 continue
-            out.append(ModelMeta(id=mid, display_name=mid))
+            out.append(
+                ModelMeta(
+                    id=mid,
+                    display_name=mid,
+                    context_window=int(m.get("context_window") or 0),
+                )
+            )
         return out
 
     models = await _with_retry("openai model fetch", _call)

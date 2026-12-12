@@ -22,11 +22,15 @@ x-agent-env: &agent-env
   # Same secret the backend checks. Empty on both sides means every /internal
   # call answers 503, so a run fails before its first model call.
   - AGENT_INTERNAL_TOKEN=${AGENT_INTERNAL_TOKEN:-}
-  - BIFROST_URL=${BIFROST_URL:-http://bifrost:8080}
+  - BIFROST_URL=http://bifrost:8080
   # Pass-through, not `${BIFROST_API_KEY:-}`: the harness falls back to a
   # placeholder only when the variable is absent, and the := form would set it
   # to an empty string the OpenAI client then sends as a real credential.
   - BIFROST_API_KEY
+  - VIGIL_LLM_TPM=${VIGIL_LLM_TPM:-400000}
+  - VIGIL_LLM_RPM=${VIGIL_LLM_RPM:-500}
+  - VIGIL_LLM_CONCURRENCY=${VIGIL_LLM_CONCURRENCY:-4}
+  - VIGIL_MAX_OUTPUT_TOKENS=${VIGIL_MAX_OUTPUT_TOKENS:-12000}
 
 services:
   postgres:
@@ -100,8 +104,10 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-deeptempo_secure_password_change_me}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-claude-sonnet-4-6}
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
-      - BIFROST_URL=${BIFROST_URL:-http://bifrost:8080}
+      - BIFROST_URL=http://bifrost:8080
       - REDIS_URL=redis://redis:6379/0
       # Shared secret the agent worker presents on /internal. Unset means every
       # such call answers 503, so no workflow can run.
@@ -109,6 +115,8 @@ services:
       # Chat and run projections. core/config.py defaults this to localhost:6989,
       # which was the agent layer's address while it shared the backend process.
       - AGENT_URL=http://agent-serve:6989
+      - VIGIL_OTEL_ENABLED=${VIGIL_OTEL_ENABLED:-false}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}
       - PYTHONUNBUFFERED=1
     volumes:
       - ../..:/app
@@ -143,8 +151,10 @@ services:
       # AI
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-claude-sonnet-4-6}
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
-      - BIFROST_URL=${BIFROST_URL:-http://bifrost:8080}
+      - BIFROST_URL=http://bifrost:8080
       # Redis (LLM queue)
       - REDIS_URL=redis://redis:6379/0
       # Polling intervals (seconds)
@@ -169,9 +179,11 @@ services:
       - DAEMON_THREAT_HUNT_ENABLED=${DAEMON_THREAT_HUNT_ENABLED:-true}
       - DAEMON_THREAT_HUNT_INTERVAL=${DAEMON_THREAT_HUNT_INTERVAL:-86400}
       - DAEMON_CLEANUP_RETENTION_DAYS=${DAEMON_CLEANUP_RETENTION_DAYS:-90}
-      # Metrics / Health
+      # Metrics / Health / OTEL
       - DAEMON_METRICS_ENABLED=${DAEMON_METRICS_ENABLED:-true}
       - DAEMON_HEALTH_PORT=${DAEMON_HEALTH_PORT:-9091}
+      - VIGIL_OTEL_ENABLED=${VIGIL_OTEL_ENABLED:-false}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}
       # Webhook
       - DAEMON_WEBHOOK_ENABLED=${DAEMON_WEBHOOK_ENABLED:-true}
       - DAEMON_WEBHOOK_PORT=${DAEMON_WEBHOOK_PORT:-8081}
@@ -237,8 +249,10 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-deeptempo_secure_password_change_me}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-claude-sonnet-4-6}
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
-      - BIFROST_URL=${BIFROST_URL:-http://bifrost:8080}
+      - BIFROST_URL=http://bifrost:8080
       - REDIS_URL=redis://redis:6379/0
       - PYTHONUNBUFFERED=1
     depends_on:
@@ -345,6 +359,8 @@ services:
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-claude-sonnet-4-6}
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
     volumes:
       # The file is the bootstrap; the volume is where Bifrost keeps what it was

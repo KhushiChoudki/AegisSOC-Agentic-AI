@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import type { TokenCounts } from "../contracts/budget.js";
-import { estimateTokens, Limiter, statusOf } from "./limiter.js";
+import { estimateTokens, isToolValidationError, Limiter, statusOf } from "./limiter.js";
 import {
   ProviderError,
   type Message,
@@ -14,7 +14,7 @@ import {
 
 // Unset, the gateway's own default cuts a long emission off mid-JSON, which
 // arrives as an unparseable answer rather than as a limit that was hit.
-const MAX_OUTPUT_TOKENS = 12_000;
+const MAX_OUTPUT_TOKENS = Number(process.env["VIGIL_MAX_OUTPUT_TOKENS"] ?? 12_000);
 
 export const EMIT_TOOL = "emit";
 
@@ -108,7 +108,35 @@ class OpenAiSurface implements Provider {
 
   private async ask(request: TurnRequest): Promise<Turn> {
     const tools = request.tools.length === 0 ? {} : { tools: wireTools(request.tools) };
-    return turnOf(await this.call({ model: this.model, messages: wire(request.messages), ...tools }, request.signal));
+    const allowed = request.tools.map((tool) => tool.id);
+    const base = wire(request.messages);
+    let messages = base;
+    // Strict OpenAI-compatible gateways (e.g. Groq) reject a call -- via HTTP 400 or
+    // an SSE stream error (status undefined) -- when a model hallucinates an undeclared
+    // tool name or omits a required tool parameter. Attempt 1 nudges with tools intact;
+    // attempt 2 drops tools altogether (flattening prior tool-role history to text) so
+    // the model answers directly without triggering request.tools / schema validation.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const stripTools = attempt === 2;
+      const body: Body = stripTools
+        ? {
+            model: this.model,
+            messages: [
+              ...flattenToolHistory(base),
+              { role: "user", content: "Tool calling is disabled for this final step. Answer directly in plain text using the context already provided." },
+            ],
+          }
+        : { model: this.model, messages, ...tools };
+      try {
+        return turnOf(await this.call(body, request.signal));
+      } catch (error) {
+        const status = statusOf(error);
+        if ((status !== undefined && status !== 400) || !isToolValidationError(error) || attempt === 2) throw error;
+        const msg = error instanceof Error ? error.message : String(error ?? "");
+        messages = [...messages, { role: "user", content: toolCorrection(msg, allowed) }];
+      }
+    }
+    throw new ProviderError("unreachable");
   }
 
   private async emit(request: TurnRequest, schema: Record<string, unknown>): Promise<Turn> {
@@ -125,7 +153,9 @@ class OpenAiSurface implements Provider {
         if (honours(turn.content, schema)) return turn;
         rememberMode(mode, "tool");
       } catch (error) {
-        if (statusOf(error) !== 400) throw error;
+        const status = statusOf(error);
+        const msg = error instanceof Error ? error.message : String(error ?? "");
+        if (status !== 400 && !/json_validate_failed|response_format|json_schema/i.test(msg)) throw error;
         rememberMode(mode, "tool");
       }
     }
@@ -162,7 +192,7 @@ class OpenAiSurface implements Provider {
     spend: Tally,
     signal?: AbortSignal,
   ): Promise<Turn | null> {
-    const emit = { name: EMIT_TOOL, description: "Emit your answer.", parameters: schema };
+    const emit = { name: EMIT_TOOL, description: "Emit your concise structured answer (keep prose fields brief so full JSON completes).", parameters: schema };
     const forced = {
       model: this.model,
       messages,
@@ -218,7 +248,7 @@ class OpenAiSurface implements Provider {
 
   private async send(body: Body, cap: OutputCap, signal?: AbortSignal): Promise<OpenAI.Chat.ChatCompletion> {
     const limit = cap === "max_tokens" ? { max_tokens: MAX_OUTPUT_TOKENS } : { max_completion_tokens: MAX_OUTPUT_TOKENS };
-    const estimate = estimateTokens(JSON.stringify(body));
+    const estimate = estimateTokens(JSON.stringify(body)) + 400;
     // Assembled inside run() rather than after it, so the rate-limit slot is held
     // for the whole call and a mid-stream failure is retried like any other.
     return this.limiter.run(estimate, async () => {
@@ -239,7 +269,8 @@ class OpenAiSurface implements Provider {
 // tool. Indented, and explicit about prose, because a fenced answer costs a parse.
 function prompted(schema: Record<string, unknown>): string {
   return [
-    "Emit your answer now as JSON matching this schema.",
+    "Emit your answer now as compact JSON matching this schema.",
+    "Keep text fields concise (1-3 sentences) so the complete JSON finishes without truncation.",
     "Reply with the JSON object only -- no prose, no code fence.",
     "",
     JSON.stringify(schema, null, 1),
@@ -391,4 +422,35 @@ function wireTools(tools: readonly ToolSchema[]): OpenAI.Chat.ChatCompletionTool
     type: "function",
     function: { name: tool.id, description: tool.description, parameters: tool.parameters },
   }));
+}
+
+// Converts tool_calls / tool-role messages into plain text turns when stripping
+// `tools` from a recovery request (OpenAI/Groq reject tool-role history without `tools`).
+function toolCorrection(msg: string, allowed: readonly string[]): string {
+  if (allowed.length === 0) {
+    return "No tools are declared for this turn. Respond directly without calling any tool.";
+  }
+  const bad = msg.match(/attempted to call tool '([^']+)'/i)?.[1];
+  if (bad || /not in request\.tools/i.test(msg)) {
+    return `${bad ? `Tool '${bad}'` : "That tool"} is not available here. Only call declared tools: ${allowed.join(", ")}. Or proceed directly without calling any tool.`;
+  }
+  return `Your previous tool call failed validation (${msg}). Retry with valid arguments matching the declared tool schema (providing all required parameters), or proceed directly without calling any tool.`;
+}
+
+function flattenToolHistory(
+  messages: readonly OpenAI.Chat.ChatCompletionMessageParam[],
+): OpenAI.Chat.ChatCompletionMessageParam[] {
+  return messages.map((msg) => {
+    if (msg.role === "tool") {
+      return { role: "user", content: `[Tool result]\n${typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content)}` };
+    }
+    if (msg.role === "assistant" && "tool_calls" in msg && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+      const names = msg.tool_calls
+        .map((c) => ("function" in c && c.function ? `${c.function.name}(${c.function.arguments})` : c.id))
+        .join("; ");
+      const base = typeof msg.content === "string" && msg.content ? `${msg.content}\n` : "";
+      return { role: "assistant", content: `${base}[Requested tools: ${names}]` };
+    }
+    return msg;
+  });
 }

@@ -355,6 +355,10 @@ async def chat_stream(
     if active_provider is None:
         _raise_no_provider()
     request.model = _router_model(active_provider, request.model)
+    wire_model = request.model
+    ptype = getattr(active_provider, "provider_type", None)
+    if ptype and not wire_model.startswith(f"{ptype}/"):
+        wire_model = f"{ptype}/{wire_model}"
 
     # Surface whatever MCP integrations are connected right now (VirusTotal, OTX,
     # MISP, Shodan, …) so the assistant can call them the moment their server is
@@ -366,7 +370,7 @@ async def chat_stream(
         "run_id": run_id_for(session_id),
         "turns": _turns_of(request.messages),
         "system_prompt": system_prompt or "",
-        "config": chat_config(request.model, tools, mcp_tools),
+        "config": chat_config(wire_model, tools, mcp_tools),
     }
     if request.parent_run_id:
         payload["parent_run_id"] = request.parent_run_id
@@ -574,8 +578,9 @@ async def summarize_conversation(request: SummarizeRequest):
     """
 
     claude_service = ClaudeService(enable_thinking=False)
+    active_provider = _select_active_provider(None)
 
-    if not claude_service.has_api_key():
+    if not claude_service.has_api_key() and active_provider is None:
         _raise_no_provider()
 
     # Build a flat text representation of the conversation
@@ -627,6 +632,8 @@ Provide a structured summary that captures all essential context for continuing 
         resolved = get_registry().resolve_model_for_component("summarization")
         if request.model is None and resolved is not None:
             model = resolved[1]
+        if active_provider is not None:
+            model = _router_model(active_provider, model)
 
         gateway = await get_llm_gateway()
         response = await gateway.submit_chat(
@@ -634,6 +641,9 @@ Provide a structured summary that captures all essential context for continuing 
             model=model,
             max_tokens=4096,
             system_prompt="You are a precise conversation summarizer. Preserve all actionable details, entity IDs, and investigation context.",
+            provider_id=(
+                active_provider.provider_id if active_provider is not None else None
+            ),
         )
 
         # Unwrap gateway response envelope
@@ -736,9 +746,10 @@ async def analyze_finding(finding_id: str, context: Optional[str] = None):
         raise HTTPException(status_code=404, detail="Finding not found")
 
     claude_service = ClaudeService()
+    active_provider = _select_active_provider(None)
 
-    # Check if API key is configured (works for both implementations)
-    if not claude_service.has_api_key():
+    # Check if API key or active non-Anthropic provider is configured
+    if not claude_service.has_api_key() and active_provider is None:
         _raise_no_provider()
 
     # Construct analysis prompt
@@ -764,10 +775,17 @@ Please provide:
         from core.llm.gateway.gateway import get_llm_gateway
 
         gateway = await get_llm_gateway()
+        resolved = get_registry().resolve_model_for_component("triage")
+        target_model = resolved[1] if resolved is not None else DEFAULT_MODEL
+        if active_provider is not None:
+            target_model = _router_model(active_provider, target_model)
         response = await gateway.submit_chat(
             messages=[{"role": "user", "content": prompt}],
-            model=DEFAULT_MODEL,
+            model=target_model,
             max_tokens=4096,
+            provider_id=(
+                active_provider.provider_id if active_provider is not None else None
+            ),
         )
         # Unwrap gateway envelope
         if isinstance(response, dict) and "content" in response:

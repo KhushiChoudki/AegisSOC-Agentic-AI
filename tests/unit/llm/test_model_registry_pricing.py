@@ -153,3 +153,18 @@ def test_infer_provider_type_unknown():
 
     assert infer_provider_type("") == "unknown"
     assert infer_provider_type("some-novel-thing") == "unknown"
+
+
+def test_groq_pricing_and_infer_provider_type():
+    from core.llm.cost.pricing_router import priced_as
+    from core.llm.providers.registry import get_registry, infer_provider_type
+
+    assert infer_provider_type("groq/openai/gpt-oss-120b") == "groq"
+    assert priced_as("bifrost", "groq/openai/gpt-oss-120b") == (
+        "groq",
+        "openai/gpt-oss-120b",
+    )
+    reg = get_registry()
+    assert reg.get_pricing_source("openai/gpt-oss-120b", "groq") == "heuristic"
+    in_rate, out_rate = reg.get_cost_rates("openai/gpt-oss-120b", "groq")
+    assert in_rate > 0 and out_rate > 0

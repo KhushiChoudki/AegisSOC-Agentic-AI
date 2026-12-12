@@ -36,7 +36,13 @@ const client = new OpenAI({
   timeout: Number(process.env["VIGIL_LLM_TIMEOUT_MS"] ?? 600_000),
 });
 
-const limiter = new Limiter({ rpm: 500, tpm: 400_000 }, 4);
+const limiter = new Limiter(
+  {
+    rpm: Number(process.env["VIGIL_LLM_RPM"] ?? 500),
+    tpm: Number(process.env["VIGIL_LLM_TPM"] ?? 400_000),
+  },
+  Number(process.env["VIGIL_LLM_CONCURRENCY"] ?? 4),
+);
 
 // Memoised across runs, which is what its own comment promised: rates do not
 // change while a process lives, and a per-run memo dies with the run.

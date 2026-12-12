@@ -39,9 +39,9 @@ exporters:
     const_labels:
       environment: docker
 
-  # Debug logging at warn level — change to "detailed" for local troubleshooting
+  # Debug logging at basic level — change to "detailed" for local troubleshooting
   debug:
-    verbosity: warn
+    verbosity: basic
 
 service:
   pipelines:

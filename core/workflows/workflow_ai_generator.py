@@ -53,13 +53,15 @@ class WorkflowAIGenerator:
             }
 
         from core.llm.harness.claude import ClaudeService
+        from core.llm.router.router import LLMRouter, get_default_provider_spec
 
         claude = ClaudeService()
-        if not claude.has_api_key():
+        default_spec = None if claude.has_api_key() else get_default_provider_spec()
+        if not claude.has_api_key() and default_spec is None:
             return {
                 "success": False,
                 "draft": None,
-                "error": "Claude API is not configured.",
+                "error": "No LLM provider is configured.",
                 "raw": "",
             }
 
@@ -67,12 +69,22 @@ class WorkflowAIGenerator:
         user_prompt = self._build_user_prompt(description)
 
         try:
-            raw = claude.chat(
-                message=user_prompt,
-                system_prompt=system_prompt,
-                max_tokens=4096,
-                enable_thinking=False,
-            )
+            if default_spec is not None:
+                res = await LLMRouter().dispatch(
+                    provider=default_spec,
+                    messages=[{"role": "user", "content": user_prompt}],
+                    system_prompt=system_prompt,
+                    model=default_spec.default_model,
+                    max_tokens=4096,
+                )
+                raw = res.get("content", "") if isinstance(res, dict) else str(res)
+            else:
+                raw = claude.chat(
+                    message=user_prompt,
+                    system_prompt=system_prompt,
+                    max_tokens=4096,
+                    enable_thinking=False,
+                )
         except Exception as e:
             logger.exception("Workflow generation call failed")
             return {"success": False, "draft": None, "error": str(e), "raw": ""}
