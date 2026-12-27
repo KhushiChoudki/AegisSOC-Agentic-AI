@@ -112,7 +112,7 @@ class AIDecisionStatsResponse(BaseModel):
     outcomes: dict
     total_time_saved_minutes: int
     total_time_saved_hours: float
-    period_days: int
+    period_days: Optional[int] = None
 
 
 # ========== API Endpoints ==========
@@ -180,12 +180,12 @@ async def submit_feedback(decision_id: str, request: SubmitFeedbackRequest):
 @router.get("/decisions/stats", response_model=AIDecisionStatsResponse)
 async def get_ai_decision_stats(
     agent_id: Optional[str] = Query(None, description="Filter by agent ID"),
-    days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
+    days: Optional[int] = Query(None, ge=1, le=365, description="Optional number of days to analyze"),
 ):
     """
     Get statistics on AI decisions and feedback.
 
-    Provides metrics on AI accuracy, agreement rates, and time saved.
+    Provides all-time metrics by default, or a bounded recent period when days is set.
     """
     db_service = DatabaseService()
     stats = db_service.get_ai_decision_stats(agent_id=agent_id, days=days)

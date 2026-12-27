@@ -35,7 +35,6 @@ Workflows chain multiple specialized AI agents into an end-to-end playbook that 
 | **Incident Response** | Triage → Investigator → Responder → Reporter | NIST IR framework: triage an alert, investigate root cause, contain the threat, produce an audit-ready report |
 | **LangGraph Investigation** | LangGraph Agent → Investigator → Responder | Cyclic hypothesis testing loop with StateGraph node execution & confidence progression |
 | **Full Investigation** | Investigator → MITRE Analyst → Correlator → Responder → Reporter | Deep-dive with ATT&CK mapping, cross-signal correlation, response planning, and comprehensive documentation |
-| **Threat Hunt** | Threat Hunter → Network Analyst → Malware Analyst → Threat Intel → Reporter | Hypothesis-driven hunting across network, endpoint, and threat intel — with IOC enrichment and detection recommendations |
 | **Forensic Analysis** | Forensics → Malware Analyst → Network Analyst → Reporter | Post-incident digital forensics with evidence preservation, chain-of-custody documentation suitable for legal proceedings |
 
 **How it works:** Say `"Run incident response on finding f-20260215-abc123"` and the system sequences four agents — triage scores the alert, investigator digs into root cause, responder submits containment actions with confidence-based approval, and reporter generates the final documentation.
@@ -46,7 +45,6 @@ Workflows are defined as `WORKFLOW.md` files in the `workflows/` directory and a
 workflows/
 ├── incident-response/WORKFLOW.md
 ├── full-investigation/WORKFLOW.md
-├── threat-hunt/WORKFLOW.md
 └── forensic-analysis/WORKFLOW.md
 ```
 
@@ -324,7 +322,7 @@ cd clients/desktop && npm run dist
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                       Workflows Layer                             │
-│  Incident Response │ Full Investigation │ Threat Hunt │ Forensics │
+│ Incident Response │ Full Investigation │ Forensics                  │
 │              (Multi-agent workflow orchestration)                  │
 └──────────────────────────────────────────────────────────────────┘
                                │
@@ -370,7 +368,7 @@ cd clients/desktop && npm run dist
 vigil/
 ├── core/              # Shared library: capability domains (findings, cases,
 │                      #   llm, integrations, …) over a storage/platform tier
-│   └── workflows/definitions/   # WORKFLOW.md definitions (5 built-in)
+│   └── workflows/definitions/   # WORKFLOW.md definitions (4 built-in)
 ├── services/          # Deployables only: api (FastAPI), daemon (headless
 │                      #   autonomous SOC), worker (ARQ llm-worker)
 ├── clients/web/       # React + Tailwind frontend
@@ -389,16 +387,6 @@ Claude: [triage] Severity: Critical — confirmed C2 beaconing from HOST-42
         [investigate] Root cause: phishing email → macro execution → Cobalt Strike beacon
         [respond] Submitted host isolation (confidence 0.96 — auto-approved)
         [report] Incident report generated with MITRE ATT&CK layer
-```
-
-### Proactive Threat Hunt
-```
-You: "Hunt for C2 beaconing activity across all network findings"
-Claude: [hunt] Hypothesis: periodic outbound connections to rare destinations
-        [network] Found 3 hosts beaconing to 185.220.101.0/24 every 300s
-        [malware] Cobalt Strike beacon — extracted 4 IOCs
-        [intel] IP attributed to APT28 infrastructure (confidence 0.72)
-        [report] Hunt report with 12 IOCs and 3 new detection recommendations
 ```
 
 ### Chat-Driven Case Building

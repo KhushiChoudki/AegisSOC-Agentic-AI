@@ -69,10 +69,10 @@ interface TraceDetail {
   tool_results?: Array<{ tool_use_id?: string; content?: unknown; is_error?: boolean }>
 }
 
-const MODEL = 'claude-sonnet-4-6'
+const MODEL = 'gemini-env::gemini/gemini-3.5-flash-lite'
 const CONTEXT_WINDOW = 200000
 // shown only until the live model list arrives from GET /claude/models
-const MODEL_FALLBACK = [{ id: MODEL, name: 'Claude Sonnet 4.6' }]
+const MODEL_FALLBACK = [{ id: MODEL, name: 'Gemini 3.5 Flash Lite' }]
 const newSessionId = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
@@ -242,7 +242,7 @@ export default function Chat({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [savedSettings] = useState(loadSettings)
-  const [model, setModel] = useState(savedSettings.model)
+  const [model, setModel] = useState(MODEL)
   const [maxTokens, setMaxTokens] = useState(savedSettings.maxTokens)
   const [systemPrompt, setSystemPrompt] = useState(savedSettings.systemPrompt)
   const [models, setModels] = useState<{ id: string; name: string }[]>([])
@@ -348,7 +348,7 @@ export default function Chat({
       .listAgents()
       .then((res) => {
         const raw = (res.data?.agents || []) as ChatAgent[]
-        const list = raw.map((a) => ({ id: a.id, name: a.name, specialization: a.specialization, description: a.description, icon: a.icon, color: a.color }))
+        const list = raw.filter((a) => a.id !== 'threat_hunter').map((a) => ({ id: a.id, name: a.name, specialization: a.specialization, description: a.description, icon: a.icon, color: a.color }))
         setAgents(list)
         const corr = list.find((a) => a.id === 'correlator' || /correlat/i.test(a.name))
         if (corr) setAgentId(corr.id)
@@ -362,7 +362,13 @@ export default function Chat({
     if (!open) return
     claudeApi
       .getModels()
-      .then((r) => setModels((r.data?.models || []) as { id: string; name: string }[]))
+      .then((r) => {
+        const available = (r.data?.models || []) as { id: string; name: string }[]
+        setModels([
+          { id: MODEL, name: 'Gemini 3.5 Flash Lite' },
+          ...available.filter((item) => item.id !== MODEL),
+        ])
+      })
       .catch(() => {})
   }, [open])
 
@@ -373,8 +379,8 @@ export default function Chat({
     metaLoadedRef.current = true
     aiConfigApi
       .getConfig()
-      .then((r) => {
-        const configured = r.data?.assignments?.chat_default?.model_id
+      .then(() => {
+        const configured = MODEL
         if (configured) setConfiguredDefault(configured)
         if (configured && !settingsExistedRef.current && !userPickedModelRef.current) {
           setModel(configured)
@@ -398,10 +404,7 @@ export default function Chat({
   useEffect(() => {
     if (!models.length || !configSettled) return
     if (model && models.some((m) => m.id === model)) return
-    const fallback =
-      configuredDefault && models.some((m) => m.id === configuredDefault)
-        ? configuredDefault
-        : models[0].id
+    const fallback = MODEL
     if (fallback && fallback !== model) setModel(fallback)
   }, [models, configSettled, configuredDefault, model])
 

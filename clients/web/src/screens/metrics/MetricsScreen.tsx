@@ -1,14 +1,8 @@
-import { useState } from 'react'
 import { Icon } from '../../shared/icons'
 import { EmptyState } from '../../shared/ui'
+import { downloadReportCsv } from '../../shared/reportExport'
 import { Pie, GroupedBars, Trend } from '../../shared/charts'
 import { useCaseMetrics, type CaseMetricsData } from './useCaseMetrics'
-
-const RANGES: [string, number][] = [
-  ['7d', 7],
-  ['30d', 30],
-  ['90d', 90],
-]
 
 const PRIORITY_LABELS: [string, string][] = [
   ['critical', 'Critical'],
@@ -28,6 +22,7 @@ const STATUS_COLOR: Record<string, string> = {
 
 function formatDuration(hours: number): string {
   if (!hours || hours <= 0) return '0m'
+  if (hours < 1 / 60) return `${Math.max(1, Math.round(hours * 3600))}s`
   if (hours < 1) return `${Math.round(hours * 60)}m`
   if (hours < 24) return `${hours.toFixed(1)}h`
   return `${(hours / 24).toFixed(1)}d`
@@ -39,24 +34,20 @@ function successRate(resolved: number, assigned: number): number {
 }
 
 export default function MetricsScreen() {
-  const [days, setDays] = useState(30)
-  const { data, phase, error, reload } = useCaseMetrics(days)
+  const { data, phase, error, reload } = useCaseMetrics()
   const hasCases = data ? data.totalCases > 0 || data.byPriority.some((p) => p.count > 0) || data.byStatus.some((s) => s.count > 0) : false
 
   return (
     <>
       <div className="flex items-center gap-3 flex-wrap px-[22px] py-[13px] border-b border-line">
-        <span className="text-[11px] font-semibold tracking-[0.06em] uppercase text-tx-3">Time range</span>
-        <div className="range-tabs">
-          {RANGES.map(([label, val]) => (
-            <button key={val} className={val === days ? 'active' : ''} onClick={() => setDays(val)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <span className="text-[11px] font-semibold tracking-[0.06em] uppercase text-tx-3">All-time case metrics</span>
         <div className="flex-1" />
         <button className="btn ghost icon" title="Refresh" onClick={reload}><Icon name="refresh" /></button>
-        <button className="btn primary"><Icon name="download" /> Export report</button>
+        <button
+          className="btn primary"
+          disabled={!data || phase !== 'ready'}
+          onClick={() => data && downloadReportCsv('vigil-case-metrics-all-time.csv', data)}
+        ><Icon name="download" /> Export report</button>
       </div>
 
       {phase === 'loading' && <EmptyState loading icon="bars" title="Loading case metrics…" />}
@@ -75,7 +66,7 @@ export default function MetricsScreen() {
 }
 
 function MetricsBody({ data }: { data: CaseMetricsData }) {
-  const { totalCases, openCases, criticalCases, mttdHours, mttrHours, mttdByPriority, mttrByPriority, byPriority, byStatus, analysts } = data
+  const { totalCases, openCases, criticalCases, mttdHours, mttrHours, resolvedCases, mttdByPriority, mttrByPriority, byPriority, byStatus, analysts } = data
 
   if (totalCases === 0) {
     return (
@@ -99,8 +90,17 @@ function MetricsBody({ data }: { data: CaseMetricsData }) {
   }))
 
   const rtLabels = PRIORITY_LABELS.map(([, label]) => label)
-  const mttdSeries = PRIORITY_LABELS.map(([k]) => Number((mttdByPriority[k] ?? 0).toFixed(2)))
-  const mttrSeries = PRIORITY_LABELS.map(([k]) => Number((mttrByPriority[k] ?? 0).toFixed(2)))
+  const largestHours = Math.max(0, ...Object.values(mttdByPriority), ...Object.values(mttrByPriority))
+  const trendUnit = largestHours < 1 / 60 ? 's' : largestHours < 1 ? 'm' : 'h'
+  const toTrendValue = (hours: number) => {
+    const value = trendUnit === 's' ? hours * 3600 : trendUnit === 'm' ? hours * 60 : hours
+    return Number(value.toFixed(trendUnit === 's' ? 1 : 2))
+  }
+  const mttdSeries = PRIORITY_LABELS.map(([k]) => toTrendValue(mttdByPriority[k] ?? 0))
+  const mttrSeries = PRIORITY_LABELS.map(([k]) => toTrendValue(mttrByPriority[k] ?? 0))
+  const unassignedCases = analysts
+    .filter((a) => a.analyst_id === 'unassigned')
+    .reduce((total, a) => total + a.cases_assigned, 0)
 
   return (
     <>
@@ -111,11 +111,11 @@ function MetricsBody({ data }: { data: CaseMetricsData }) {
         <Kpi label="Open Cases" note={`${criticalCases} critical`}>
           <span className="text-[30px] font-semibold tracking-[-0.02em] leading-[1.1] text-high">{openCases}</span>
         </Kpi>
-        <Kpi label="MTTD" note="mean time to detect">
+        <Kpi label="MTTD" note="saved detection time or oldest finding to case creation">
           <span className="text-[30px] font-semibold tracking-[-0.02em] leading-[1.1]">{formatDuration(mttdHours)}</span>
         </Kpi>
-        <Kpi label="MTTR" note="mean time to respond">
-          <span className="text-[30px] font-semibold tracking-[-0.02em] leading-[1.1]">{formatDuration(mttrHours)}</span>
+        <Kpi label="MTTR" note={resolvedCases ? 'mean time to resolve' : 'no resolved cases yet'}>
+          <span className="text-[30px] font-semibold tracking-[-0.02em] leading-[1.1]">{resolvedCases ? formatDuration(mttrHours) : '—'}</span>
         </Kpi>
       </div>
 
@@ -168,8 +168,8 @@ function MetricsBody({ data }: { data: CaseMetricsData }) {
             <h3 className="text-[14.5px]">Response time trends (MTTD vs MTTR)</h3>
             <span className="flex-1" />
             <div className="trend-legend">
-              <span className="li"><span className="ln" style={{ background: 'var(--accent)' }} />MTTD (h)</span>
-              <span className="li"><span className="ln" style={{ background: 'var(--ok)' }} />MTTR (h)</span>
+              <span className="li"><span className="ln" style={{ background: 'var(--accent)' }} />MTTD ({trendUnit})</span>
+              <span className="li"><span className="ln" style={{ background: 'var(--ok)' }} />MTTR ({trendUnit})</span>
             </div>
           </div>
           <div className="card-b">
@@ -178,8 +178,9 @@ function MetricsBody({ data }: { data: CaseMetricsData }) {
               seriesB={mttrSeries}
               labels={rtLabels}
               pointLabels={rtLabels}
-              names={['MTTD (h)', 'MTTR (h)']}
+              names={[`MTTD (${trendUnit})`, `MTTR (${trendUnit})`]}
             />
+            {!resolvedCases && <div className="text-xs text-tx-3 pt-2">MTTD is calculated from the available finding and case timestamps. MTTR will appear after a case is resolved.</div>}
           </div>
         </div>
       </div>
@@ -189,7 +190,7 @@ function MetricsBody({ data }: { data: CaseMetricsData }) {
           <div className="card-h">
             <h3 className="text-[14.5px]">Analyst performance</h3>
             <span className="flex-1" />
-            <span className="text-xs text-tx-3">{analysts.length} analysts</span>
+            <span className="text-xs text-tx-3">{analysts.length} assignees · {unassignedCases} unassigned cases</span>
           </div>
           <div className="table-wrap">
             <table className="tbl">
@@ -204,22 +205,23 @@ function MetricsBody({ data }: { data: CaseMetricsData }) {
               </thead>
               <tbody>
                 {analysts.length === 0 && (
-                  <tr><td colSpan={5}><EmptyState table compact icon="lock" title="No analyst activity in range" body="Assigned and closed cases will populate this table." /></td></tr>
+                  <tr><td colSpan={5}><EmptyState table compact icon="lock" title="No analyst activity yet" body="Assigned and resolved cases will populate this table." /></td></tr>
                 )}
                 {analysts.map((a) => {
                   const rate = successRate(a.cases_resolved, a.cases_assigned)
+                  const hasAssigned = a.analyst_id !== 'unassigned' && a.cases_assigned > 0
                   const cls = rate > 80 ? 'hot' : ''
                   return (
                     <tr key={a.analyst_id}>
                       <td>{a.analyst_name || 'Unassigned'}</td>
                       <td>{a.cases_assigned}</td>
                       <td>{a.cases_resolved}</td>
-                      <td className="muted">{formatDuration(a.avg_resolution_time)}</td>
+                      <td className="muted">{a.cases_resolved ? formatDuration(a.avg_resolution_time) : '—'}</td>
                       <td>
-                        <span className="scorebar">
+                        {hasAssigned ? <span className="scorebar">
                           <span className="track"><i className={cls} style={{ width: `${rate}%` }} /></span>
                           <span className="num">{rate}%</span>
-                        </span>
+                        </span> : '—'}
                       </td>
                     </tr>
                   )

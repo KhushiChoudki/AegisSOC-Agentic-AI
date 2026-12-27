@@ -168,10 +168,22 @@ async def _maybe_dispatch_via_router(
 
     router = ctx.get("llm_router")
     if router is None:
+        if provider_id is not None:
+            return {
+                "content": "",
+                "type": "error",
+                "error": f"Provider-specific dispatch unavailable for {provider_id}",
+            }
         logger.debug("llm_router not initialized; falling back to ClaudeService")
         return None
 
     if spec is None:
+        if provider_id is not None:
+            return {
+                "content": "",
+                "type": "error",
+                "error": f"Provider configuration not found: {provider_id}",
+            }
         logger.warning(
             "Provider %s not found; falling back to ClaudeService", provider_id
         )

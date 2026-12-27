@@ -8,6 +8,8 @@ import { huntProjection } from "../workflows/hunt/projection.js";
 import { huntNotes } from "../workflows/hunt/recall.js";
 import { leadProjection } from "../workflows/lead/projection.js";
 import type { LeadKinds } from "../workflows/lead/workflow.js";
+import type { ComposeKinds } from "../workflows/compose/vocabulary.js";
+import { composeProjection } from "../workflows/compose/projection.js";
 
 // Which loop drives a kind, and what its workflow may act on. Named here rather
 // than switched on in the worker: an agent type is a file and an entry, not a branch.
@@ -50,7 +52,13 @@ const REGISTERED: Partial<Record<RunKind, ArchEntry>> = {
   },
   // No actions: nothing emits one. A step ends when its agent answers, and the run
   // ends when the list does, so there is no verb for a model to choose or to halt on.
-  compose: { arch: packaged("compose.yaml"), workflow: "compose", actions: [], halts: [] },
+  compose: {
+    arch: packaged("compose.yaml"),
+    workflow: "compose",
+    actions: [],
+    halts: [],
+    projection: (runId, events) => composeProjection(runId, events as readonly AgentEvent<ComposeKinds>[]),
+  },
   // No actions: the lead answers in prose, so there is no emission to constrain.
   // Served over SSE by serve.ts rather than the queue, so drive() never sees it.
   chat: { arch: packaged("chat.yaml"), workflow: "lead", actions: [], halts: [] },

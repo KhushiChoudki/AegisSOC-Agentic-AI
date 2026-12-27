@@ -6,42 +6,27 @@ import { useToast } from '../../shell/toast'
 import AppearanceSection from './AppearanceSection'
 import GeneralSection from './GeneralSection'
 import SystemSection from './SystemSection'
-import FederationSection from './FederationSection'
-import UsersSection from './UsersSection'
-import AutoInvestigateSection from './AutoInvestigateSection'
-import DeveloperSection from './DeveloperSection'
 import AiConfigSection from './AiConfigSection'
-import ServicesSection from './ServicesSection'
 import IntegrationsSection from './IntegrationsSection'
-import SlaPoliciesSection from './SlaPoliciesSection'
 import type { SectionProps } from './types'
-
-const IS_DEV_MODE = import.meta.env.VITE_DEV_MODE === 'true'
 
 interface SectionDef {
   key: SettingsSectionKey
   label: string
   icon: IconName
-  devOnly?: boolean
   Component?: (props: SectionProps) => JSX.Element
 }
 
 const SECTIONS: SectionDef[] = [
   { key: 'appearance', label: 'Appearance', icon: 'palette', Component: AppearanceSection },
   { key: 'ai-config', label: 'AI Config', icon: 'sparkle', Component: AiConfigSection },
-  { key: 'services', label: 'Services', icon: 'play', Component: ServicesSection },
   { key: 'integrations', label: 'Integrations', icon: 'link', Component: IntegrationsSection },
-  { key: 'users', label: 'Users', icon: 'lock', Component: UsersSection },
-  { key: 'sla', label: 'SLA Policies', icon: 'clock', Component: SlaPoliciesSection },
-  { key: 'autoinvestigate', label: 'Auto Investigate', icon: 'bolt', Component: AutoInvestigateSection },
-  { key: 'federation', label: 'Federation', icon: 'graph', Component: FederationSection },
   { key: 'system', label: 'System', icon: 'wrench', Component: SystemSection },
   { key: 'general', label: 'General', icon: 'gear', Component: GeneralSection },
-  { key: 'dev', label: 'Developer', icon: 'fork', devOnly: true, Component: DeveloperSection },
 ]
 
 export default function SettingsScreen({ setViewFull }: ConsoleScreenProps) {
-  const sections = useMemo(() => SECTIONS.filter((s) => !s.devOnly || IS_DEV_MODE), [])
+  const sections = useMemo(() => SECTIONS, [])
   const [searchParams, setSearchParams] = useSearchParams()
   const sectionParam = searchParams.get('section')
   const sectionKeys = useMemo(() => new Set(sections.map((s) => s.key)), [sections])

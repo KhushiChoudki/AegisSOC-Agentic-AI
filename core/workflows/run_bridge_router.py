@@ -106,23 +106,26 @@ def record_phase(
 ) -> None:
     authorise(authorization, "run progress")
 
-    now = utcnow()
-    run_service.upsert_phase(
-        run_id,
-        update.phase_id,
-        phase_order=update.order,
-        agent_id=update.agent,
-        status=update.status,
-        output=update.output,
-        error=update.error,
-        # The agent layer says how a gate was answered; a waiting step is the only
-        # state this side can name on its own.
-        approval_state=update.approval_state
-        or ("pending" if update.status == WAITING else None),
-        started_at=now if update.status == "running" else None,
-        finished_at=now if update.status in ("completed", "failed") else None,
-    )
-    run_service.set_status(run_id, RUN_STATUS.get(update.status, "running"))
+    # Agent ledger run IDs do not have legacy WorkflowRun rows. Their projection
+    # is served from agent_events; only legacy runs belong in workflow_run_phases.
+    if run_service.get_run(run_id) is not None:
+        now = utcnow()
+        run_service.upsert_phase(
+            run_id,
+            update.phase_id,
+            phase_order=update.order,
+            agent_id=update.agent,
+            status=update.status,
+            output=update.output,
+            error=update.error,
+            # The agent layer says how a gate was answered; a waiting step is the only
+            # state this side can name on its own.
+            approval_state=update.approval_state
+            or ("pending" if update.status == WAITING else None),
+            started_at=now if update.status == "running" else None,
+            finished_at=now if update.status in ("completed", "failed") else None,
+        )
+        run_service.set_status(run_id, RUN_STATUS.get(update.status, "running"))
 
     if update.status == WAITING and update.checkpoint_id:
         _raise_approval(run_id, update, approvals)
@@ -275,6 +278,7 @@ def record_checkpoint(
             "run_kind": raised.run_kind,
             **(raised.context or {}),
         },
+        agent_run=True,
         approvals=approvals,
     )
 
@@ -296,7 +300,17 @@ def list_decisions(
         (ActionStatus.APPROVED, "approve"),
         (ActionStatus.REJECTED, "reject"),
     ):
-        for action in approvals.list_actions(status=status, workflow_run_id=run_id):
+        actions = approvals.list_actions(status=status, workflow_run_id=run_id)
+        actions.extend(
+            action
+            for action in approvals.list_actions(status=status)
+            if (getattr(action, "parameters", None) or {}).get("agent_run_id") == run_id
+        )
+        seen = set()
+        for action in actions:
+            if action.action_id in seen:
+                continue
+            seen.add(action.action_id)
             checkpoint = (action.parameters or {}).get("checkpoint_id")
             if not checkpoint:
                 continue
@@ -325,5 +339,6 @@ def _raise_approval(
         reason="The playbook marks this phase approval_required",
         parameters={"phase_id": update.phase_id, "agent_id": update.agent},
         phase_id=update.phase_id,
+        agent_run=(WorkflowRunService().get_run(run_id) is None),
         approvals=approvals,
     )

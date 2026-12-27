@@ -52,7 +52,7 @@ class TestEnqueue:
         # Derived from the investigation id, so a resume addresses the same run
         # rather than starting a second one beside it.
         assert job["run_id"] == run_id_for(INV)
-        assert job["run_kind"] == "investigate"
+        assert job["run_kind"] == "compose"
 
     @pytest.mark.asyncio
     async def test_names_the_workflow_as_a_reference_and_no_config_beside_it(self):
@@ -104,6 +104,24 @@ class TestEnqueue:
         assert "redis down" in reason
 
 
+class TestPickupAssigned:
+    @pytest.mark.asyncio
+    async def test_dispatches_assigned_retries_instead_of_counting_them_as_active(self):
+        orch = _orchestrator()
+        assigned = [_record(investigation_id=f"inv-20260812-{n:08x}", status="assigned") for n in range(3)]
+        orch._get_investigations_by_status = MagicMock(
+            side_effect=lambda status: assigned if status == "assigned" else []
+        )
+
+        with patch(
+            "services.daemon.orchestrator.enqueue_run", new=AsyncMock()
+        ) as enqueued:
+            await orch._pickup_queued_investigations(__import__("asyncio").Event())
+
+        assert enqueued.await_count == 3
+        assert all(call.kwargs["job_id"] is not None for call in enqueued.await_args_list)
+
+
 class TestReconcile:
     async def _reconcile(self, orch, projection):
         with patch(
@@ -122,7 +140,7 @@ class TestReconcile:
         orch._update_investigation_status.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_a_completed_run_goes_to_review(self):
+    async def test_a_completed_agent_run_is_marked_complete(self):
         orch = _orchestrator()
         await self._reconcile(
             orch,
@@ -134,7 +152,7 @@ class TestReconcile:
             },
         )
 
-        assert orch._update_investigation_status.call_args[0][1] == "review_submitted"
+        assert orch._update_investigation_status.call_args[0][1] == "completed"
 
     @pytest.mark.asyncio
     async def test_a_failed_run_carries_its_reason(self):

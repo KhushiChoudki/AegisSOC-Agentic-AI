@@ -65,7 +65,7 @@ class EscalationConfig:
 
 @dataclass
 class SchedulerConfig:
-    threat_hunt_enabled: bool = True
+    threat_hunt_enabled: bool = False
     threat_hunt_interval: int = 86400  # Daily (24 hours)
     report_generation_enabled: bool = True
     report_interval: int = 604800  # Weekly (7 days)

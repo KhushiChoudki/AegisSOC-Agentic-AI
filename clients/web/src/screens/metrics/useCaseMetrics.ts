@@ -29,6 +29,7 @@ export interface CaseMetricsData {
   criticalCases: number
   mttdHours: number
   mttrHours: number
+  resolvedCases: number
   mttdByPriority: Record<string, number>
   mttrByPriority: Record<string, number>
   byPriority: PriorityRow[]
@@ -48,9 +49,10 @@ interface MttdResp {
 interface MttrResp {
   average_mttr_hours?: number
   mttr_by_priority?: Record<string, number>
+  total_cases?: number
 }
 
-export function useCaseMetrics(days: number) {
+export function useCaseMetrics() {
   const [data, setData] = useState<CaseMetricsData | null>(null)
   const [phase, setPhase] = useState<Phase>('loading')
   const [error, setError] = useState<string | null>(null)
@@ -62,14 +64,10 @@ export function useCaseMetrics(days: number) {
     setPhase('loading')
     setError(null)
 
-    const end = new Date()
-    const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000)
-    const dateParams = { start_date: start.toISOString(), end_date: end.toISOString() }
-
     Promise.all([
       caseMetricsApi.getSummary(),
-      caseMetricsApi.getMTTD(dateParams),
-      caseMetricsApi.getMTTR(dateParams),
+      caseMetricsApi.getMTTD(),
+      caseMetricsApi.getMTTR(),
       caseMetricsApi.getByPriority(),
       caseMetricsApi.getByStatus(),
       caseMetricsApi.getAnalystPerformance(),
@@ -85,6 +83,7 @@ export function useCaseMetrics(days: number) {
           criticalCases: s.critical_cases ?? 0,
           mttdHours: mttd.average_mttd_hours ?? 0,
           mttrHours: mttr.average_mttr_hours ?? 0,
+          resolvedCases: mttr.total_cases ?? 0,
           mttdByPriority: mttd.mttd_by_priority ?? {},
           mttrByPriority: mttr.mttr_by_priority ?? {},
           byPriority: (priRes.data?.priority_breakdown || []) as PriorityRow[],
@@ -101,7 +100,7 @@ export function useCaseMetrics(days: number) {
     return () => {
       cancelled = true
     }
-  }, [days, reloadKey])
+  }, [reloadKey])
 
   return { data, phase, error, reload }
 }

@@ -14,7 +14,7 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from core.agents.builtins import ORCHESTRATION_DECISION_ID, ORCHESTRATOR_ACTOR
@@ -466,19 +466,35 @@ class Orchestrator:
 
         for status in ("assigned", "queued"):
             investigations = self._get_investigations_by_status(status)
+            if status == "assigned":
+                # Assigned rows are candidates waiting for the queue, so they do
+                # not consume worker capacity until dispatched. Counting them in
+                # _in_flight() here makes a full batch of recovered assignments
+                # permanently block itself after a daemon restart.
+                active = sum(
+                    len(self._get_investigations_by_status(active_status))
+                    for active_status in ("executing", "waiting_approval")
+                )
+                slots = max(0, self.config.max_concurrent_agents - active)
+            else:
+                slots = max(0, self.config.max_concurrent_agents - self._in_flight())
+
             for inv in investigations:
                 inv_id = inv.get("investigation_id") or (
                     inv.investigation_id if hasattr(inv, "investigation_id") else None
                 )
                 if not inv_id:
                     continue
-                if self._in_flight() >= self.config.max_concurrent_agents:
+                if slots <= 0:
                     return
 
                 self._update_investigation_status(inv_id, "assigned")
                 inv_dict = _inv_as_dict(inv)
                 inv_dict["status"] = "assigned"
-                await self._enqueue_investigation(inv_dict)
+                await self._enqueue_investigation(
+                    inv_dict, retry_attempt=(status == "assigned")
+                )
+                slots -= 1
 
     # -------------------------------------------------------------------------
     # Supervision Loop
@@ -532,11 +548,26 @@ class Orchestrator:
                     if not inv_id:
                         continue
 
-                    last_activity = inv_dict.get("last_activity_at")
+                    last_activity = (
+                        inv_dict.get("last_activity_at")
+                        or inv_dict.get("started_at")
+                        or inv_dict.get("updated_at")
+                    )
                     if last_activity:
                         if isinstance(last_activity, str):
-                            last_activity = datetime.fromisoformat(last_activity)
-                        idle_seconds = (now - last_activity).total_seconds()
+                            last_activity = datetime.fromisoformat(
+                                last_activity.replace("Z", "+00:00")
+                            )
+                        activity_now = now
+                        if last_activity.tzinfo is None and activity_now.tzinfo is not None:
+                            last_activity = last_activity.replace(
+                                tzinfo=activity_now.tzinfo
+                            )
+                        elif last_activity.tzinfo is not None and activity_now.tzinfo is None:
+                            activity_now = activity_now.replace(
+                                tzinfo=last_activity.tzinfo
+                            )
+                        idle_seconds = (activity_now - last_activity).total_seconds()
                         if idle_seconds > self.config.stale_threshold:
                             logger.warning(
                                 "supervisor.kill stale inv_id=%s idle_s=%.0f "
@@ -628,7 +659,9 @@ class Orchestrator:
                         "Orchestrator stopped while the run was in flight",
                     )
 
-    async def _enqueue_investigation(self, inv_record: Dict) -> None:
+    async def _enqueue_investigation(
+        self, inv_record: Dict, *, retry_attempt: bool = False
+    ) -> None:
         inv_id = inv_record["investigation_id"]
         run_id = inv_record.get("run_id") or run_id_for(inv_id)
         request = {
@@ -659,9 +692,15 @@ class Orchestrator:
 
         try:
             job = build_start_job(
-                run_id, "investigate", request, enqueued_by="orchestrator"
+                # Workflow references resolve to authored phases. The compose
+                # runner executes those phases; the investigate runner expects
+                # a case_records-backed lead and rejects workflow tool grants.
+                run_id, "compose", request, enqueued_by="orchestrator"
             )
-            await enqueue_run(job)
+            retry_job_id = (
+                f"{run_id}-retry-{uuid.uuid4().hex}" if retry_attempt else None
+            )
+            await enqueue_run(job, job_id=retry_job_id)
         except Exception as exc:  # noqa: BLE001 — a queue that refuses is not a crash
             logger.error("could not enqueue %s: %s", inv_id, exc)
             self._update_investigation_status(
@@ -693,7 +732,10 @@ class Orchestrator:
         outcome = projection.get("outcome")
         reason = projection.get("reason") or ""
         if outcome == "completed":
-            self._update_investigation_status(inv_id, "review_submitted", reason)
+            # Compose runs own their phase ledger and terminal report. Sending
+            # them through the legacy workdir-step reviewer produces false
+            # needs_rework results because they have no legacy completed_steps.
+            self._update_investigation_status(inv_id, "completed", reason)
         else:
             self._update_investigation_status(inv_id, "failed", reason or str(outcome))
 
@@ -715,7 +757,27 @@ class Orchestrator:
                     logger.warning("progress for %s: row not found", inv_id)
                     return
                 inv.iteration_count = projection.get("iterations", 0)
-                inv.last_activity_at = utcnow()
+                total = projection.get("total")
+                completed = projection.get("completed")
+                if isinstance(total, int) and total > 0:
+                    inv.total_steps = total
+                if isinstance(completed, int):
+                    inv.current_step = min(completed, inv.total_steps or completed)
+                event_activity = projection.get("last_activity_at")
+                if isinstance(event_activity, str):
+                    try:
+                        event_activity = datetime.fromisoformat(
+                            event_activity.replace("Z", "+00:00")
+                        )
+                    except ValueError:
+                        event_activity = None
+                if isinstance(event_activity, datetime):
+                    if event_activity.tzinfo is not None:
+                        event_activity = event_activity.astimezone(timezone.utc).replace(tzinfo=None)
+                    inv.last_activity_at = event_activity
+                elif "last_activity_at" not in projection:
+                    # Legacy projections do not expose ledger timestamps yet.
+                    inv.last_activity_at = utcnow()
                 # Null is "the gateway priced nothing", which is not zero spent.
                 cost = projection.get("cost_usd")
                 if cost is not None:
@@ -1408,6 +1470,8 @@ class Orchestrator:
                 )
                 if inv:
                     inv.status = status
+                    if status in ("assigned", "executing") and not inv.started_at:
+                        inv.started_at = utcnow()
                     if notes:
                         inv.master_review_notes = notes
                     if status == "completed":

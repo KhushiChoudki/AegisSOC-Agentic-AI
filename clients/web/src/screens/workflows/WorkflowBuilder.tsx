@@ -4,15 +4,11 @@ import {
   Background,
   Controls,
   MiniMap,
-  addEdge,
   applyNodeChanges,
-  applyEdgeChanges,
   MarkerType,
   type Node,
   type Edge,
-  type Connection,
   type NodeChange,
-  type EdgeChange,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { Icon } from '../../shared/icons'
@@ -134,13 +130,14 @@ function buildGraph(phases: WorkflowPhase[], agents: AgentOption[]): { nodes: No
   for (let i = 0; i < phases.length - 1; i++) {
     const from = phases[i].phase_id || `phase-${i + 1}`
     const to = phases[i + 1].phase_id || `phase-${i + 2}`
-    edges.push({ id: `${from}->${to}`, source: from, target: to, markerEnd: { type: MarkerType.ArrowClosed } })
+    edges.push({ id: `${from}->${to}`, source: from, target: to, markerEnd: { type: MarkerType.ArrowClosed }, selectable: false, deletable: false })
   }
   return { nodes, edges }
 }
 
-export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSaved }: {
+export default function WorkflowBuilder({ initial, workflowId, autoGenerate, onClose, onSaved }: {
   initial?: EditorState
+  workflowId?: string
   autoGenerate?: boolean
   onClose: () => void
   onSaved: () => void
@@ -150,11 +147,12 @@ export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSave
   const [availableTools, setAvailableTools] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadingDefinition, setLoadingDefinition] = useState(!!workflowId)
+  const [definitionLoaded, setDefinitionLoaded] = useState(!workflowId)
 
   const initialGraph = useMemo(() => buildGraph(editor.phases, agentOptions), []) // eslint-disable-line react-hooks/exhaustive-deps
   const [nodes, setNodes] = useState<Node[]>(initialGraph.nodes)
   const [edges, setEdges] = useState<Edge[]>(initialGraph.edges)
-  const [edgeEdit, setEdgeEdit] = useState<{ edgeId: string; label: string } | null>(null)
 
   const [editPhaseIdx, setEditPhaseIdx] = useState<number | null>(null)
   const [phaseSnapshot, setPhaseSnapshot] = useState<WorkflowPhase | null>(null)
@@ -165,9 +163,31 @@ export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSave
   const [generating, setGenerating] = useState(false)
 
   useEffect(() => {
+    if (!workflowId) return
+    let cancelled = false
+    setLoadingDefinition(true)
+    workflowApi.getCustom(workflowId)
+      .then(({ data }) => {
+        if (cancelled) return
+        setEditor({
+          workflow_id: data.workflow_id || workflowId,
+          name: data.name || '',
+          description: data.description || '',
+          use_case: data.use_case || '',
+          trigger_examples: data.trigger_examples || [],
+          phases: (data.phases || []).map((p: WorkflowPhase, i: number) => ({ ...emptyPhase(i + 1), ...p, order: i + 1 })),
+        })
+        setDefinitionLoaded(true)
+      })
+      .catch((e) => { if (!cancelled) setError(errMsg(e)) })
+      .finally(() => { if (!cancelled) setLoadingDefinition(false) })
+    return () => { cancelled = true }
+  }, [workflowId])
+
+  useEffect(() => {
     agentsApi.getAvailableTools().then((r) => setAvailableTools(r.data?.tools || [])).catch(() => {})
     agentsApi.listAgents().then((r) => {
-      const agents = r.data?.agents || []
+      const agents = (r.data?.agents || []).filter((a: { id: string }) => a.id !== 'threat_hunter')
       if (agents.length) setAgentOptions(agents.map((a: { id: string; name: string }) => ({ id: a.id, label: a.name })))
     }).catch(() => {})
   }, [])
@@ -189,15 +209,6 @@ export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSave
   }, [editor.phases, agentOptions])
 
   const onNodesChange = useCallback((c: NodeChange[]) => setNodes((nds) => applyNodeChanges(c, nds)), [])
-  const onEdgesChange = useCallback((c: EdgeChange[]) => setEdges((eds) => applyEdgeChanges(c, eds)), [])
-  const onConnect = useCallback((conn: Connection) => setEdges((eds) => addEdge({ ...conn, markerEnd: { type: MarkerType.ArrowClosed } }, eds)), [])
-  const onEdgeDoubleClick = useCallback((_: unknown, edge: Edge) => setEdgeEdit({ edgeId: edge.id, label: String(edge.label || '') }), [])
-  const commitEdge = () => {
-    if (!edgeEdit) return
-    setEdges((eds) => eds.map((e) => (e.id === edgeEdit.edgeId ? { ...e, label: edgeEdit.label || undefined, data: { ...(e.data || {}), condition: edgeEdit.label || undefined } } : e)))
-    setEdgeEdit(null)
-  }
-
   const updatePhase = (idx: number, patch: Partial<WorkflowPhase>) =>
     setEditor((e) => { const next = [...e.phases]; next[idx] = { ...next[idx], ...patch }; return { ...e, phases: next } })
   const movePhase = (idx: number, delta: number) =>
@@ -290,7 +301,7 @@ export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSave
         <div className="flex-1" />
         <button className="btn ghost" onClick={() => setGenOpen(true)}><Icon name="sparkle" /> Generate</button>
         <button className="btn ghost" onClick={onClose} disabled={saving}>Cancel</button>
-        <button className="btn primary" onClick={save} disabled={saving}><Icon name="check2" /> {saving ? 'Saving…' : 'Save workflow'}</button>
+        <button className="btn primary" onClick={save} disabled={saving || loadingDefinition || !definitionLoaded}><Icon name="check2" /> {loadingDefinition ? 'Loading…' : saving ? 'Saving…' : 'Save workflow'}</button>
       </div>
 
       {/* metadata strip */}
@@ -307,18 +318,16 @@ export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSave
 
       {/* canvas */}
       <div className="flex-1 min-h-0 relative">
+        <div className="absolute right-5 top-4 z-10 rounded-md border border-line bg-panel px-2.5 py-1.5 text-[11px] text-tx-3">Phases run in order</div>
         <ReactFlow
           nodes={nodes}
           edges={edges}
           fitView
           nodesDraggable
-          nodesConnectable
+          nodesConnectable={false}
           elementsSelectable
           onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
           onNodeClick={handleNodeClick}
-          onEdgeDoubleClick={onEdgeDoubleClick}
           proOptions={{ hideAttribution: true }}
           colorMode="dark"
         >
@@ -347,20 +356,6 @@ export default function WorkflowBuilder({ initial, autoGenerate, onClose, onSave
           onCancel={() => closePhaseEditor(false)}
           onDone={() => closePhaseEditor(true)}
         />
-      )}
-
-      {/* edge condition */}
-      {edgeEdit && (
-        <Popup open onClose={() => setEdgeEdit(null)} title="Edge condition" width={460}>
-          <div className="flex flex-col gap-3.5">
-            <p className="text-[12px] text-tx-3 leading-[1.5]">Optional condition — the edge is taken only if the predicate evaluates true against the previous phase's output. Leave blank for an unconditional transition. Enables branches and loops.</p>
-            <Labeled label="Condition"><input className={`${inputCls} font-mono`} autoFocus placeholder='e.g. output.severity == "high"' value={edgeEdit.label} onChange={(e) => setEdgeEdit((p) => (p ? { ...p, label: e.target.value } : p))} /></Labeled>
-            <div className="flex justify-end gap-2.5 pt-1">
-              <button className="btn ghost" onClick={() => setEdgeEdit(null)}>Cancel</button>
-              <button className="btn primary" onClick={commitEdge}>Save</button>
-            </div>
-          </div>
-        </Popup>
       )}
 
       {/* generate */}

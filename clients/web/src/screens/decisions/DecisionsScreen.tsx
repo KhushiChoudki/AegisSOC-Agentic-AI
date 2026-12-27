@@ -12,6 +12,7 @@ import {
   usePendingDecisions,
   useDecisionStats,
   usePendingApprovals,
+  useApprovalHistory,
   type Phase,
   type DecisionStatus,
   type DecisionStats,
@@ -25,6 +26,11 @@ import { EmptyState, Popup, Field, TextInput, Select, Rating, Slider, Dropdown, 
 const DEC_TABS = ['pending', 'all', 'analytics', 'approvals'] as const
 type DecTab = (typeof DEC_TABS)[number]
 type Assessment = 'agree' | 'partial' | 'disagree'
+
+export function resolveDecisionTab(tabParam: string | null, approvalPhase: Phase, pendingApprovalCount: number, approvalHistoryCount = 0): DecTab {
+  if (tabParam && (DEC_TABS as readonly string[]).includes(tabParam)) return tabParam as DecTab
+  return approvalPhase === 'ready' && (pendingApprovalCount > 0 || approvalHistoryCount > 0) ? 'approvals' : 'pending'
+}
 
 const STATUS_OPTS = [
   { value: 'all', label: 'All status' },
@@ -100,13 +106,12 @@ function RetryState({ msg, reload }: { msg: string | null; reload: () => void })
 }
 
 function DecKpis({ s }: { s: DecisionStats | null }) {
-  const days = s ? `last ${s.period_days} days` : 'last 30 days'
   return (
     <div className="kpi-strip">
       <div className="kpi">
         <div className="k-label">Total Decisions</div>
         <div className="k-row"><span className="k-val">{s ? s.total_decisions : '—'}</span></div>
-        <div className="k-note">{days}</div>
+        <div className="k-note">all recorded decisions</div>
       </div>
       <div className="kpi">
         <div className="k-label">Feedback Rate</div>
@@ -121,8 +126,31 @@ function DecKpis({ s }: { s: DecisionStats | null }) {
       <div className="kpi">
         <div className="k-label">Time Saved</div>
         <div className="k-row"><span className="k-val high">{s ? `${Math.round(s.total_time_saved_hours)}h` : '—'}</span></div>
-        <div className="k-note">{days}</div>
+        <div className="k-note">all recorded decisions</div>
       </div>
+    </div>
+  )
+}
+
+function ApprovalTopStats({ actions }: { actions: ApprovalAction[] }) {
+  const workflowGate = (a: ApprovalAction) =>
+    a.action_type === 'workflow_phase' || Boolean(a.parameters?.agent_run_id) || Boolean(a.workflow_phase_id)
+  const approved = actions.filter((a) => (a.status || 'pending') === 'approved' && workflowGate(a)).length
+  const pending = actions.filter((a) => (a.status || 'pending') === 'pending' && workflowGate(a)).length
+  const rejected = actions.filter((a) => (a.status || 'pending') === 'rejected' && workflowGate(a)).length
+  const cards = [
+    ...(approved > 0 ? [{ label: 'Workflow phases approved', value: approved, note: 'response and investigation gates', tone: 'var(--ok)' }] : []),
+    ...(pending > 0 ? [{ label: 'Workflow phases waiting', value: pending, note: 'awaiting analyst review' }] : []),
+    ...(rejected > 0 ? [{ label: 'Workflow phases rejected', value: rejected, note: 'reviewed and declined' }] : []),
+  ]
+  if (cards.length === 0) return null
+  return (
+    <div className="kpi-strip" aria-label="Workflow approval statistics">
+      {cards.map((card) => <div className="kpi" key={card.label}>
+        <div className="k-label">{card.label}</div>
+        <div className="k-row"><span className="k-val" style={card.tone ? { color: card.tone } : undefined}>{card.value}</span></div>
+        <div className="k-note">{card.note}</div>
+      </div>)}
     </div>
   )
 }
@@ -217,6 +245,7 @@ function AnalyticsTab({ s, phase, error, reload }: { s: DecisionStats | null; ph
     return <EmptyState error icon="alert" title="Couldn’t load analytics" body={error} primary={{ label: 'Retry', onClick: reload, icon: 'refresh' }} />
   }
   if (!s) return <EmptyState icon="bars" title="No decision analytics yet" body="Review AI decisions to populate accuracy, outcome, and time-saved analytics." />
+  if (s.total_decisions === 0) return <EmptyState icon="bars" title="No AI decision data yet" body="No agent decisions have been recorded, so there are no trends or outcome metrics to chart." />
 
   const total = s.total_with_feedback || 0
   const items: HbarItem[] = Object.entries(s.outcomes || {}).map(([k, v]) => ({
@@ -225,7 +254,6 @@ function AnalyticsTab({ s, phase, error, reload }: { s: DecisionStats | null; ph
     pct: total > 0 ? Math.round((v / total) * 100) : 0,
     cls: outcomeBarCls(k),
   }))
-  const perDay = s.period_days > 0 ? Math.round(s.total_decisions / s.period_days) : 0
   const avgSaved = s.total_decisions > 0 ? Math.round(s.total_time_saved_minutes / s.total_decisions) : 0
   const needReview = Math.max(0, s.total_decisions - s.total_with_feedback)
 
@@ -239,10 +267,11 @@ function AnalyticsTab({ s, phase, error, reload }: { s: DecisionStats | null; ph
         <div className="flex items-center gap-2.5 px-[18px] py-[15px] border-b border-line-soft"><h3 className="text-[14.5px]">Performance metrics</h3></div>
         <div className="p-[18px]">
           <div className="kv">
-            <div className="row"><span className="k">Decisions per day</span><span className="val">{perDay}</span></div>
+            <div className="row"><span className="k">Decisions recorded</span><span className="val">{s.total_decisions}</span></div>
+            <div className="row"><span className="k">Reviewed decisions</span><span className="val">{s.total_with_feedback}</span></div>
             <div className="row"><span className="k">Avg time saved / decision</span><span className="val">{avgSaved}m</span></div>
             <div className="row"><span className="k">Decisions needing review</span><span className="val">{needReview}</span></div>
-            <div className="row"><span className="k">Avg accuracy grade</span><span className="val">{s.avg_accuracy_grade ? `${Math.round(s.avg_accuracy_grade * 100)}%` : '—'}</span></div>
+            <div className="row"><span className="k">Avg accuracy grade</span><span className="val">{s.total_with_feedback ? `${Math.round(s.avg_accuracy_grade * 100)}%` : '—'}</span></div>
           </div>
         </div>
       </section>
@@ -286,9 +315,40 @@ function ApprovalsTab({
   acting: string | null
   banner: string | null
 }) {
+  const [statusFilter, setStatusFilter] = useState('auto')
+  const statusOf = (a: ApprovalAction) => a.status || 'pending'
+  const count = (status: string) => actions.filter((a) => statusOf(a) === status).length
+  const activeFilter = statusFilter === 'auto'
+    ? (count('pending') > 0 ? 'pending' : count('approved') > 0 ? 'approved' : 'pending')
+    : statusFilter
+  const shownActions = activeFilter === 'all'
+    ? actions
+    : actions.filter((a) => statusOf(a) === activeFilter)
+  const filters = [
+    ['pending', 'Awaiting approval'],
+    ['approved', 'Approved'],
+    ['rejected', 'Rejected'],
+    ['executed', 'Executed'],
+    ['all', 'All'],
+  ] as const
   return (
     <>
       {banner && <div style={{ padding: '10px 22px', color: 'var(--crit)', fontSize: 13 }}>{banner}</div>}
+      {actions.length > 0 && <div className="kpi-strip" aria-label="Approval statistics">
+        <div className="kpi"><div className="k-label">Approval actions</div><div className="k-row"><span className="k-val">{actions.length}</span></div><div className="k-note">recent approval history</div></div>
+        {count('pending') > 0 && <div className="kpi"><div className="k-label">Pending</div><div className="k-row"><span className="k-val">{count('pending')}</span></div><div className="k-note">awaiting analyst action</div></div>}
+        {count('approved') > 0 && <div className="kpi"><div className="k-label">Approved</div><div className="k-row"><span className="k-val" style={{ color: 'var(--ok)' }}>{count('approved')}</span></div><div className="k-note">workflow gates approved</div></div>}
+        {count('rejected') + count('failed') > 0 && <div className="kpi"><div className="k-label">Rejected / Failed</div><div className="k-row"><span className="k-val">{count('rejected') + count('failed')}</span></div><div className="k-note">declined or failed</div></div>}
+      </div>}
+      <div className="bar-row" style={{ padding: '12px 22px 4px' }}>
+        <div className="tabs" role="tablist" aria-label="Approval history filters">
+          {filters.map(([value, label]) => (
+            <button key={value} role="tab" aria-selected={activeFilter === value} className={`tab ${activeFilter === value ? 'active' : ''}`} onClick={() => setStatusFilter(value)}>
+              {label} ({value === 'all' ? actions.length : count(value)})
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="table-wrap list-scroll">
         <table className="tbl">
           <thead>
@@ -300,18 +360,18 @@ function ApprovalsTab({
           <tbody>
             {phase === 'loading' && <StateRow cols={6}><EmptyState loading table compact icon="check2" title="Loading approvals…" /></StateRow>}
             {phase === 'error' && <StateRow cols={6}><RetryState msg={error} reload={reload} /></StateRow>}
-            {phase === 'ready' && actions.length === 0 && (
+            {phase === 'ready' && shownActions.length === 0 && (
               <StateRow cols={6}>
                 <EmptyState
                   table
                   icon="check2"
-                  title="No pending approvals"
-                  body="Workflow phases that require human approval will appear here when agents submit actions for review."
+                  title={activeFilter === 'pending' ? 'No pending approvals' : `No ${activeFilter} approvals`}
+                  body={activeFilter === 'pending' ? 'Workflow phases that require human approval will appear here when agents submit actions for review.' : 'Approval history will appear here after workflow gates are reviewed.'}
                 />
               </StateRow>
             )}
             {phase === 'ready' &&
-              actions.map((a) => (
+              shownActions.map((a) => (
                 <tr key={a.action_id}>
                   <td>
                     <div style={{ fontWeight: 600 }}>{a.title || a.action_id}</div>
@@ -322,10 +382,16 @@ function ApprovalsTab({
                   <td className="muted" title={a.reason} style={{ maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.reason || '—'}</td>
                   <td className="muted">{fmtTime(a.created_at)}</td>
                   <td>
-                    <span style={{ display: 'inline-flex', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
-                      <button className="btn primary" disabled={acting === a.action_id} onClick={() => onApprove(a)}><Icon name="check2" /> Approve</button>
-                      <button className="btn danger" disabled={acting === a.action_id} onClick={() => onReject(a)}><Icon name="x2" /> Reject</button>
-                    </span>
+                    {statusOf(a) === 'pending' ? (
+                      <span style={{ display: 'inline-flex', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
+                        <button className="btn primary" disabled={acting === a.action_id} onClick={() => onApprove(a)}><Icon name="check2" /> Approve</button>
+                        <button className="btn danger" disabled={acting === a.action_id} onClick={() => onReject(a)}><Icon name="x2" /> Reject</button>
+                      </span>
+                    ) : (
+                      <span className={`status ${statusOf(a) === 'approved' || statusOf(a) === 'executed' ? 'closed' : ''}`} title={a.rejection_reason || undefined}>
+                        {prettyLabel(statusOf(a))}{a.approved_by ? ` by ${a.approved_by}` : ''}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -598,11 +664,13 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
   const [selected, setSelected] = useState<string | null>(null)
   // The open tab lives in ?tab= so the rail can send the approvals badge
   // straight to the queue it counted instead of the feedback tab (#746), and so
-  // a tab is deep-linkable at all. Missing / unknown falls back to feedback.
+  // a tab is deep-linkable at all. If no tab was requested, pending workflow
+  // approvals take priority so their approve button is immediately visible.
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
-  const tab: DecTab =
-    tabParam && (DEC_TABS as readonly string[]).includes(tabParam) ? (tabParam as DecTab) : 'pending'
+  const approvals = usePendingApprovals()
+  const approvalHistory = useApprovalHistory()
+  const tab = resolveDecisionTab(tabParam, approvals.phase, approvals.actions.length, approvalHistory.actions.length)
   // replace, not push: a tab is view state, not a navigation step, and pushing
   // made Back walk tabs instead of leaving the screen. Copying the existing
   // params keeps anything else on the URL.
@@ -625,7 +693,6 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
   const stats = useDecisionStats('all')
   const pending = usePendingDecisions()
   const all = useDecisions(agentF, statusF)
-  const approvals = usePendingApprovals()
   const agentIds = useDecisionAgentIds()
   const agentOpts = useMemo(
     () => [
@@ -634,6 +701,12 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
     ],
     [agentIds],
   )
+  const approvalActions = useMemo(() => {
+    const byId = new Map<string, ApprovalAction>()
+    for (const action of approvalHistory.actions) byId.set(action.action_id, action)
+    for (const action of approvals.actions) byId.set(action.action_id, { ...action, status: action.status || 'pending' })
+    return [...byId.values()]
+  }, [approvalHistory.actions, approvals.actions])
 
   useEffect(() => {
     setViewFull(selected !== null)
@@ -647,7 +720,7 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
     setSelected(null)
   }, [tab])
 
-  const reloadDecisions = () => { pending.reload(); all.reload(); stats.reload() }
+  const reloadDecisions = () => { pending.reload(); all.reload(); stats.reload(); approvalHistory.reload() }
   const onSubmitted = () => { reloadDecisions(); setSelected(null) }
 
   const approve = async (a: ApprovalAction) => {
@@ -656,6 +729,7 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
     try {
       await approvalsApi.approve(a.action_id)
       approvals.reload()
+      approvalHistory.reload()
     } catch (e) {
       setApprovalBanner(apiErr(e, 'Failed to approve action'))
     } finally {
@@ -672,6 +746,7 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
       await approvalsApi.reject(a.action_id, reason)
       setRejectFor(null)
       approvals.reload()
+      approvalHistory.reload()
     } catch (e) {
       setApprovalBanner(apiErr(e, 'Failed to reject action'))
     } finally {
@@ -701,12 +776,13 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
     ['pending', 'Pending', pending.rows.length],
     ['all', 'All Decisions', all.rows.length],
     ['analytics', 'Analytics', null],
-    ['approvals', 'Pending Approvals', approvals.actions.length],
+    ['approvals', 'Approvals', approvalActions.length],
   ]
 
   return (
     <>
-      <DecKpis s={stats.stats} />
+      <ApprovalTopStats actions={approvalActions} />
+      {stats.stats && stats.stats.total_decisions > 0 && <DecKpis s={stats.stats} />}
       <div className="bar-row" style={{ borderBottom: 0, paddingBottom: 4 }}>
         <div className="tabs" role="tablist" aria-label="Decision views">
           {tabs.map(([k, label, n]) => (
@@ -747,10 +823,10 @@ export default function DecisionsScreen({ setViewFull }: ConsoleScreenProps) {
       {tab === 'analytics' && <AnalyticsTab s={stats.stats} phase={stats.phase} error={stats.error} reload={stats.reload} />}
       {tab === 'approvals' && (
         <ApprovalsTab
-          actions={approvals.actions}
-          phase={approvals.phase}
-          error={approvals.error}
-          reload={approvals.reload}
+          actions={approvalActions}
+          phase={approvalHistory.phase}
+          error={approvalHistory.error}
+          reload={approvalHistory.reload}
           onApprove={approve}
           onReject={setRejectFor}
           acting={acting}

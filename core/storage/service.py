@@ -756,25 +756,25 @@ class DatabaseService:
             return decisions
 
     def get_ai_decision_stats(
-        self, agent_id: Optional[str] = None, days: int = 30
+        self, agent_id: Optional[str] = None, days: Optional[int] = None
     ) -> dict:
         """
         Get statistics on AI decisions and feedback.
 
         Args:
             agent_id: Optional filter by agent ID
-            days: Number of days to look back
+            days: Optional number of days to look back; None means all available history
 
         Returns:
             Dictionary with statistics
         """
         try:
             with self.db_manager.session_scope() as session:
-                since = utcnow() - timedelta(days=days)
+                since = utcnow() - timedelta(days=days) if days is not None else None
 
-                query = session.query(AIDecisionLog).filter(
-                    AIDecisionLog.timestamp >= since
-                )
+                query = session.query(AIDecisionLog)
+                if since is not None:
+                    query = query.filter(AIDecisionLog.timestamp >= since)
 
                 if agent_id:
                     query = query.filter(AIDecisionLog.agent_id == agent_id)
@@ -794,10 +794,9 @@ class DatabaseService:
                 # Average grades
                 avg_accuracy = session.query(
                     func.avg(AIDecisionLog.accuracy_grade)
-                ).filter(
-                    AIDecisionLog.timestamp >= since,
-                    AIDecisionLog.accuracy_grade.isnot(None),
-                )
+                ).filter(AIDecisionLog.accuracy_grade.isnot(None))
+                if since is not None:
+                    avg_accuracy = avg_accuracy.filter(AIDecisionLog.timestamp >= since)
 
                 if agent_id:
                     avg_accuracy = avg_accuracy.filter(
@@ -808,26 +807,23 @@ class DatabaseService:
 
                 # Outcome counts
                 outcomes = {}
-                for outcome, count in (
-                    session.query(
-                        AIDecisionLog.actual_outcome, func.count(AIDecisionLog.id)
-                    )
-                    .filter(
-                        AIDecisionLog.timestamp >= since,
-                        AIDecisionLog.actual_outcome.isnot(None),
-                    )
-                    .group_by(AIDecisionLog.actual_outcome)
-                    .all()
-                ):
+                outcome_query = session.query(
+                    AIDecisionLog.actual_outcome, func.count(AIDecisionLog.id)
+                ).filter(AIDecisionLog.actual_outcome.isnot(None))
+                if since is not None:
+                    outcome_query = outcome_query.filter(AIDecisionLog.timestamp >= since)
+                if agent_id:
+                    outcome_query = outcome_query.filter(AIDecisionLog.agent_id == agent_id)
+                for outcome, count in outcome_query.group_by(AIDecisionLog.actual_outcome).all():
                     outcomes[outcome] = count
 
                 # Time saved
                 total_time_saved = session.query(
                     func.sum(AIDecisionLog.time_saved_minutes)
-                ).filter(
-                    AIDecisionLog.timestamp >= since,
-                    AIDecisionLog.time_saved_minutes.isnot(None),
-                )
+                ).filter(AIDecisionLog.time_saved_minutes.isnot(None))
+
+                if since is not None:
+                    total_time_saved = total_time_saved.filter(AIDecisionLog.timestamp >= since)
 
                 if agent_id:
                     total_time_saved = total_time_saved.filter(

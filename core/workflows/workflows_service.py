@@ -230,6 +230,7 @@ class WorkflowDefinition:
         """Convert to JSON-serializable dictionary."""
         result = {
             "id": self.id,
+            "enabled": bool(self.metadata.get("enabled", True)),
             "name": self.name,
             "description": self.description,
             "agents": self.agents,
@@ -417,7 +418,11 @@ class WorkflowsService:
         custom = [
             wf.to_dict(include_body=False) for wf in self._list_custom_workflows()
         ]
-        file_based = [wf.to_dict(include_body=False) for wf in self._cache.values()]
+        file_based = [
+            wf.to_dict(include_body=False)
+            for wf in self._cache.values()
+            if wf.metadata.get("enabled", True)
+        ]
         return custom + file_based
 
     def get_workflow(self, workflow_id: str) -> Optional[WorkflowDefinition]:

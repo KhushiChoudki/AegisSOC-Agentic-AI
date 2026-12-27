@@ -25,7 +25,9 @@ export function useDecisionAgentIds(): string[] {
       .then((res) => {
         if (cancelled) return
         const agents = (res.data?.agents || []) as AgentSummary[]
-        const decisionIds = agents.map((a) => a.decision_id || a.id)
+        const decisionIds = agents
+          .filter((a) => a.id !== 'threat_hunter')
+          .map((a) => a.decision_id || a.id)
         setIds([...new Set([...decisionIds, ORCHESTRATION_DECISION_ID])])
       })
       .catch(() => undefined)
@@ -158,6 +160,7 @@ export function useDecisionStats(agentId: string, days?: number) {
 
 export interface ApprovalAction {
   action_id: string
+  action_type?: string
   title?: string
   description?: string
   target?: string
@@ -170,6 +173,11 @@ export interface ApprovalAction {
    * checkpoint id and its class. A compose phase carries neither.
    */
   parameters?: Record<string, unknown>
+  status?: 'pending' | 'approved' | 'rejected' | 'executed' | 'failed' | string
+  approved_at?: string
+  approved_by?: string
+  executed_at?: string
+  rejection_reason?: string
 }
 
 // Polled, because a parked run is waiting on a person and nothing else tells
@@ -202,6 +210,41 @@ export function usePendingApprovals() {
           setError(errMsg(e, 'Failed to load approvals'))
           setPhase((p) => (p === 'ready' ? p : 'error'))
         })
+
+    void tick()
+    const timer = setInterval(tick, APPROVALS_POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [reloadKey])
+
+  return { actions, phase, error, reload }
+}
+
+/** Recent approval history is kept alongside the pending queue so decisions do
+ * not disappear from the UI immediately after an analyst approves them. */
+export function useApprovalHistory() {
+  const [actions, setActions] = useState<ApprovalAction[]>([])
+  const [phase, setPhase] = useState<Phase>('loading')
+  const [error, setError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
+
+  useEffect(() => {
+    let cancelled = false
+    setError(null)
+    const tick = () => approvalsApi.list({ limit: 500 })
+      .then((res) => {
+        if (cancelled) return
+        setActions((res.data?.actions || []) as ApprovalAction[])
+        setPhase('ready')
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setError(errMsg(e, 'Failed to load approval history'))
+        setPhase((p) => (p === 'ready' ? p : 'error'))
+      })
 
     void tick()
     const timer = setInterval(tick, APPROVALS_POLL_MS)

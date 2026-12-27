@@ -293,54 +293,34 @@ class GraphBuilderService:
         Returns:
             Dictionary of entity_id -> entity_data
         """
-        entities = {}
+        entities: Dict[str, Dict[str, Any]] = {}
 
-        # Source IP
-        if "src_ip" in entity_context and entity_context["src_ip"]:
-            entity_id = f"ip-{entity_context['src_ip']}"
-            entities[entity_id] = {
-                "label": entity_context["src_ip"],
-                "type": "ip",
-                "role": "source",
-            }
+        def add(kind: str, aliases: Tuple[str, ...], prefix: str, label_prefix: str = "") -> None:
+            for alias in aliases:
+                value = entity_context.get(alias)
+                if value is None:
+                    continue
+                values = value if isinstance(value, (list, tuple, set)) else [value]
+                for raw in values:
+                    if raw is None or isinstance(raw, (dict, list, tuple, set)):
+                        continue
+                    label = str(raw).strip()
+                    if not label or label.lower() == "null":
+                        continue
+                    entity_id = f"{prefix}-{label.lower()}"
+                    entities.setdefault(
+                        entity_id,
+                        {"label": f"{label_prefix}{label}", "type": kind},
+                    )
 
-        # Destination IP
-        if "dst_ip" in entity_context and entity_context["dst_ip"]:
-            entity_id = f"ip-{entity_context['dst_ip']}"
-            entities[entity_id] = {
-                "label": entity_context["dst_ip"],
-                "type": "ip",
-                "role": "destination",
-            }
-
-        # Hostname
-        if "hostname" in entity_context and entity_context["hostname"]:
-            entity_id = f"host-{entity_context['hostname']}"
-            entities[entity_id] = {
-                "label": entity_context["hostname"],
-                "type": "hostname",
-            }
-
-        # User
-        if "user" in entity_context and entity_context["user"]:
-            entity_id = f"user-{entity_context['user']}"
-            entities[entity_id] = {"label": entity_context["user"], "type": "user"}
-
-        # Domain (from query_name or uri)
-        if "query_name" in entity_context and entity_context["query_name"]:
-            entity_id = f"domain-{entity_context['query_name']}"
-            entities[entity_id] = {
-                "label": entity_context["query_name"],
-                "type": "domain",
-            }
-
-        # Port
-        if "dst_port" in entity_context and entity_context["dst_port"]:
-            entity_id = f"port-{entity_context['dst_port']}"
-            entities[entity_id] = {
-                "label": f"Port {entity_context['dst_port']}",
-                "type": "port",
-            }
+        # Ingested sources commonly store plural arrays, while older integrations
+        # use singular keys. Accept both so real findings produce relationships.
+        add("ip", ("src_ip", "src_ips", "source_ip", "source_ips", "dst_ip", "dst_ips", "dest_ip", "dest_ips", "destination_ip"), "ip")
+        add("hostname", ("hostname", "hostnames", "host", "hosts", "device", "devices"), "host")
+        add("user", ("user", "username", "usernames", "user_id", "account", "accounts"), "user")
+        add("domain", ("query_name", "domains", "domain", "uri", "uris"), "domain")
+        add("port", ("dst_port", "dst_ports", "destination_port", "destination_ports"), "port", "Port ")
+        add("file_hash", ("file_hash", "file_hashes", "hash", "hashes", "sha256", "md5"), "hash")
 
         return entities
 

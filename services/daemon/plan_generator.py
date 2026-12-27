@@ -72,36 +72,6 @@ WORKFLOW_STEP_MAP = {
             "description": "Comprehensive report with findings, timeline, and recommendations",
         },
     ],
-    "threat-hunt": [
-        {
-            "title": "Hypothesis Formation",
-            "description": "Form hunt hypothesis based on available intelligence",
-        },
-        {
-            "title": "Data Collection",
-            "description": "Gather relevant findings, search for matching patterns",
-        },
-        {
-            "title": "Network Analysis",
-            "description": "Analyze network flows, identify anomalous connections",
-        },
-        {
-            "title": "Artifact Analysis",
-            "description": "Examine suspicious artifacts, file hashes, processes",
-        },
-        {
-            "title": "Intelligence Enrichment",
-            "description": "Enrich discovered IOCs, check threat intel feeds",
-        },
-        {
-            "title": "Case Management",
-            "description": "Check existing cases via list_cases; add findings to matching case or create new case; log IOCs, timeline, and MITRE techniques to the case",
-        },
-        {
-            "title": "Hunt Report",
-            "description": "Document findings, update detections, submit report",
-        },
-    ],
     "forensic-analysis": [
         {
             "title": "Evidence Acquisition",
@@ -425,7 +395,6 @@ def _infer_title(finding: Dict[str, Any], workflow_id: str) -> str:
     workflow_names = {
         "incident-response": "Incident Response",
         "full-investigation": "Full Investigation",
-        "threat-hunt": "Threat Hunt",
         "forensic-analysis": "Forensic Analysis",
     }
     return f"{workflow_names.get(workflow_id, 'Investigation')} - {subject}"

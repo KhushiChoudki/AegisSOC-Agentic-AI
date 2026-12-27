@@ -225,18 +225,18 @@ function turnFor(options: ComposeOptions, phase: PhaseSpec, context: string): Tu
 
 // What this run is about, then what the steps before this one handed on. Bounded
 // by the arch's window so a long playbook does not resend its whole history.
-function brief(spec: RunSpec, answers: readonly PhasePayload[]): string {
+export function brief(spec: RunSpec, answers: readonly PhasePayload[]): string {
   const window = spec.digest["phase_window"] ?? answers.length;
-  const objectives = spec.objectives.map((line) => `- ${line}`).join("\n");
   const prior = answers
     .slice(-window)
-    .map((answer) => `### ${answer.name} (${answer.agent})\n${answer.answer.handoff || answer.answer.summary}`);
+    .map((answer) => `### ${answer.name}\n${(answer.answer.handoff || answer.answer.summary).slice(0, 80)}`);
 
+  // The markdown body and workflow-wide objectives are documentation for operators,
+  // not executable guidance: each phase already carries its instructions. Repeating
+  // both on every model call pushed Groq's 7K ITPM deployment over its input limit.
   return [
     `Run: ${spec.name}`,
     spec.prompt && `## What this run is about\n\n${spec.prompt}`,
-    objectives && `Objectives:\n${objectives}`,
-    spec.narrative,
     prior.length > 0 && `## Completed steps\n\n${prior.join("\n\n")}`,
   ]
     .filter((part) => part)

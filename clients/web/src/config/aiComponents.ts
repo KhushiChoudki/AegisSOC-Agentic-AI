@@ -13,7 +13,7 @@ export const COMPONENT_LABELS: Record<string, { label: string; description: stri
   },
   investigation: {
     label: 'Investigation Agents',
-    description: 'Investigator, Threat Hunter, Correlator, etc. — the heavy lifters.',
+    description: 'Investigation and correlation agents that analyze findings and evidence.',
   },
   orchestrator_plan: {
     label: 'Orchestrator — Planning',

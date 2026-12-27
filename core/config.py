@@ -226,7 +226,7 @@ class Settings(BaseSettings):
     daemon_slack_enabled: Optional[bool] = None
     daemon_slack_channel: str = "#soc-alerts"
     daemon_pagerduty_enabled: bool = False
-    daemon_threat_hunt_enabled: bool = True
+    daemon_threat_hunt_enabled: bool = False
     daemon_threat_hunt_interval: int = 86400
     daemon_cleanup_retention_days: int = 90
     # Separate from cleanup_retention_days on purpose: that governs bulk data

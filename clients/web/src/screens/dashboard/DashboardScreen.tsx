@@ -14,6 +14,7 @@ import { SEV_COLOR, TL_MONTHS, type TimelineEvent } from './attackData'
 import type { ConsoleScreenProps } from '../../shared/types'
 import { useToast } from '../../shell/toast'
 import { downloadFindingsCsv } from './findingsExport'
+import EntityGraph from './EntityGraph'
 import {
   isFindingsSeverityFilter,
   loadFindingsViewPreferences,
@@ -50,7 +51,7 @@ export default function DashboardScreen({ openChat, goSettings }: ConsoleScreenP
       {tab === 'findings' && <FindingsTab openChat={openChat} goSettings={goSettings} />}
       {tab === 'attack' && <AttackTab />}
       {tab === 'timeline' && <TimelineTab />}
-      {tab === 'entity' && <EntityStub />}
+      {tab === 'entity' && <EntityGraph />}
     </>
   )
 }
@@ -410,18 +411,6 @@ function AttackTab() {
         </div>
       </div>
     </>
-  )
-}
-
-function EntityStub() {
-  return (
-    <div className="entity-empty">
-      <EmptyState
-        icon="graph"
-        title="No entity graph yet"
-        body="Host, user, and source relationships appear here once findings include entity fields."
-      />
-    </div>
   )
 }
 

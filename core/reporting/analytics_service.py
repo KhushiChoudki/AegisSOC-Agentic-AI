@@ -219,6 +219,25 @@ async def get_time_series_data(
     elif time_range == "7d":
         bucket_size = timedelta(hours=6)
         bucket_count = 28
+    elif time_range == "all":
+        # The all-time range starts at 2000 for aggregate queries. Starting the
+        # chart there made its fixed 30 buckets all empty, even when records
+        # existed. Anchor the chart to the earliest actual activity instead.
+        first_finding = db.query(func.min(Finding.created_at)).scalar()
+        first_case = db.query(func.min(Case.created_at)).scalar()
+        first_activity = [value for value in (first_finding, first_case) if value]
+        if not first_activity:
+            return []
+        start_time = min(first_activity)
+        if start_time.tzinfo is None and end_time.tzinfo is not None:
+            start_time = start_time.replace(tzinfo=end_time.tzinfo)
+        span = end_time - start_time
+        if span.total_seconds() <= 0:
+            bucket_size = timedelta(days=1)
+            bucket_count = 1
+        else:
+            bucket_count = 30
+            bucket_size = span / bucket_count
     else:  # 30d
         bucket_size = timedelta(days=1)
         bucket_count = 30
@@ -390,33 +409,27 @@ async def get_affected_entities(
         entities = []
         ctx = finding.entity_context
 
-        # Common entity types
+        # Common entity types. Integrations often provide lists (src_ips,
+        # hostnames, usernames), not just the singular keys from older feeds.
         if isinstance(ctx, dict):
-            # Network entities
-            for key in [
-                "hostname",
-                "host",
-                "device",
-                "src_ip",
-                "dst_ip",
-                "dest_ip",
-                "ip_address",
-                "src_host",
-                "dst_host",
-            ]:
-                if key in ctx and ctx[key]:
-                    value = ctx[key]
-                    if value and value != "null":  # Skip null values
-                        entities.append(str(value))
+            for key in (
+                "hostname", "hostnames", "host", "hosts", "device", "devices",
+                "src_ip", "src_ips", "source_ip", "source_ips", "dst_ip", "dst_ips",
+                "dest_ip", "dest_ips", "destination_ip", "ip_address", "src_host", "dst_host",
+                "username", "usernames", "user", "user_id", "account", "accounts",
+            ):
+                value = ctx.get(key)
+                if value is None:
+                    continue
+                values = value if isinstance(value, (list, tuple, set)) else [value]
+                for entity in values:
+                    if entity is None or isinstance(entity, (dict, list, tuple, set)):
+                        continue
+                    label = str(entity).strip()
+                    if label and label.lower() != "null":
+                        entities.append(label)
 
-            # User entities
-            for key in ["username", "user", "user_id", "account"]:
-                if key in ctx and ctx[key]:
-                    value = ctx[key]
-                    if value and value != "null":
-                        entities.append(str(value))
-
-        for entity in entities:
+        for entity in set(entities):
             if entity not in entity_counts:
                 entity_counts[entity] = 0
                 entity_severities[entity] = {

@@ -2,14 +2,12 @@ import { useMemo, useRef, useState } from 'react'
 import { format } from 'date-fns'
 import { Icon } from '../../shared/icons'
 import { EmptyState } from '../../shared/ui'
+import { downloadReportCsv } from '../../shared/reportExport'
 import { Pie, Hbars, Trend } from '../../shared/charts'
 import {
   useAnalytics,
-  useAnalyticsInsights,
-  insightLevel,
   type AnalyticsData,
   type HeatmapCell,
-  type TimeRange,
 } from './useAnalytics'
 
 const TH_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -130,19 +128,6 @@ function TimeHeatmap({ cells }: { cells: HeatmapCell[] }) {
   )
 }
 
-/* delta chip — direction arrow + colour. All four KPIs are "lower is
-   better" from a SOC-health view, so a negative change reads green. */
-function Delta({ change }: { change: number }) {
-  if (!change) return <span className="text-xs text-tx-faint">no change</span>
-  const good = change < 0
-  return (
-    <span className={`text-xs font-semibold inline-flex items-center gap-[3px] ${good ? 'text-ok' : 'text-crit'}`}>
-      <Icon name={change < 0 ? 'arrowDn' : 'arrowUp'} size={12} />
-      {Math.abs(change)}%
-    </span>
-  )
-}
-
 const SEV_COLOR: Record<string, string> = {
   Critical: 'var(--crit)',
   High: 'var(--high)',
@@ -199,17 +184,15 @@ function AnalyticsBody({ data }: { data: AnalyticsData }) {
           <span className="text-[11px] font-semibold tracking-[0.07em] uppercase text-tx-3 truncate">Total Findings</span>
           <div className="flex items-baseline gap-2.5">
             <span className="text-[30px] font-semibold tracking-[-0.02em] leading-[1.1]">{metrics.totalFindings}</span>
-            <Delta change={metrics.findingsChange} />
           </div>
-          <span className="text-xs text-tx-faint">vs last period</span>
+          <span className="text-xs text-tx-faint">all recorded findings</span>
         </div>
         <div className="relative flex flex-col gap-[3px] px-[22px] py-4 border-r border-line-soft last:border-r-0">
           <span className="text-[11px] font-semibold tracking-[0.07em] uppercase text-tx-3 truncate">Active Cases</span>
           <div className="flex items-baseline gap-2.5">
             <span className="text-[30px] font-semibold tracking-[-0.02em] leading-[1.1]">{metrics.totalCases}</span>
-            <Delta change={metrics.casesChange} />
           </div>
-          <span className="text-xs text-tx-faint">vs last period</span>
+          <span className="text-xs text-tx-faint">all recorded cases</span>
         </div>
         <div className="relative flex flex-col gap-[3px] px-[22px] py-4 border-r border-line-soft last:border-r-0">
           <span className="text-[11px] font-semibold tracking-[0.07em] uppercase text-tx-3 truncate">Avg Response</span>
@@ -218,9 +201,8 @@ function AnalyticsBody({ data }: { data: AnalyticsData }) {
               {metrics.avgResponseTime}
               <span className="text-base text-tx-3 font-medium">m</span>
             </span>
-            <Delta change={metrics.responseTimeChange} />
           </div>
-          <span className="text-xs text-tx-faint">mean time to respond</span>
+          <span className="text-xs text-tx-faint">all recorded cases</span>
         </div>
         <div className="relative flex flex-col gap-[3px] px-[22px] py-4 border-r border-line-soft last:border-r-0">
           <span className="text-[11px] font-semibold tracking-[0.07em] uppercase text-tx-3 truncate">False Positive</span>
@@ -229,9 +211,8 @@ function AnalyticsBody({ data }: { data: AnalyticsData }) {
               {metrics.falsePositiveRate}
               <span className="text-base text-tx-3 font-medium">%</span>
             </span>
-            <Delta change={metrics.falsePositiveChange} />
           </div>
-          <span className="text-xs text-tx-faint">verified</span>
+          <span className="text-xs text-tx-faint">all recorded cases</span>
         </div>
       </div>
 
@@ -342,65 +323,8 @@ function AnalyticsBody({ data }: { data: AnalyticsData }) {
   )
 }
 
-function InsightsRail({ timeRange, onClose }: { timeRange: TimeRange; onClose: () => void }) {
-  const { insights, generatedAt, isStale, generating, phase, reload } = useAnalyticsInsights(timeRange)
-  return (
-    <aside className="insights-rail">
-      <div className="ir-head">
-        <span className="ico">
-          <Icon name="brain" />
-        </span>
-        <h3>AI-Powered Insights</h3>
-        {isStale && generatedAt && <span className="chip warn">Stale</span>}
-        {generating && <span className="chip">Refreshing…</span>}
-        <span className="flex-1" />
-        <button className="btn ghost icon" title="Hide insights" onClick={onClose}>
-          <Icon name="close" size={15} />
-        </button>
-      </div>
-      <div className="ir-body">
-        {phase === 'loading' && <EmptyState loading compact icon="brain" title="Loading insights…" />}
-        {phase === 'error' && <EmptyState error compact icon="alert" title="Couldn’t load insights" primary={{ label: 'Retry', onClick: reload, icon: 'refresh' }} />}
-        {phase === 'ready' && insights.length === 0 && (
-          <EmptyState
-            compact
-            icon="brain"
-            title={generating ? 'Generating insights' : 'No insights yet'}
-            body={generating ? 'This can take up to a minute.' : 'AI insights will appear after enough analytics data is available.'}
-          />
-        )}
-        {insights.map((i) => {
-          const when = (() => {
-            const d = new Date(i.timestamp)
-            return Number.isNaN(d.getTime()) ? '' : format(d, 'MMM d, yyyy · HH:mm')
-          })()
-          return (
-            <div className={`insight ${insightLevel(i.type)}`} key={i.id}>
-              <div className="it-h">
-                <span className="it-dot" />
-                <span className="it-title">{i.title}</span>
-                <span className="conf">{Math.round(i.confidence * 100)}%</span>
-              </div>
-              <div className="it-body">{i.description}</div>
-              {when && <div className="it-time">{when}</div>}
-            </div>
-          )
-        })}
-      </div>
-    </aside>
-  )
-}
-
 export default function AnalyticsScreen() {
-  const [range, setRange] = useState<TimeRange>('7d')
-  const ranges: [string, TimeRange][] = [
-    ['24h', '24h'],
-    ['7d', '7d'],
-    ['30d', '30d'],
-    ['All', 'all'],
-  ]
-  const [showInsights, setShowInsights] = useState(true)
-  const { data, phase, error, reload } = useAnalytics(range)
+  const { data, phase, error, reload } = useAnalytics('all')
   const hasActivity = data
     ? data.metrics.totalFindings > 0 ||
       data.metrics.totalCases > 0 ||
@@ -408,29 +332,19 @@ export default function AnalyticsScreen() {
     : false
 
   return (
-    <div className="flex items-start min-h-full">
+    <div className="min-h-full">
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-3 flex-wrap px-[22px] py-[13px] border-b border-line">
-          <span className="text-[11px] font-semibold tracking-[0.06em] uppercase text-tx-3">
-            Time range
-          </span>
-          <div className="range-tabs">
-            {ranges.map(([label, val]) => (
-              <button key={val} className={val === range ? 'active' : ''} onClick={() => setRange(val)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <span className="text-[11px] font-semibold tracking-[0.06em] uppercase text-tx-3">All-time view</span>
           <div className="flex-1" />
-          {!showInsights && (
-            <button className="btn ghost" title="Show AI insights" onClick={() => setShowInsights(true)}>
-              <Icon name="brain" size={15} /> Insights
-            </button>
-          )}
           <button className="btn ghost icon" title="Refresh" onClick={reload}>
             <Icon name="refresh" />
           </button>
-          <button className="btn primary">
+          <button
+            className="btn primary"
+            disabled={!data || phase !== 'ready'}
+            onClick={() => data && downloadReportCsv('vigil-analytics-all-time.csv', data)}
+          >
             <Icon name="download" /> Export report
           </button>
         </div>
@@ -442,14 +356,12 @@ export default function AnalyticsScreen() {
         ) : (
           <EmptyState
             icon="chart"
-            title="No analytics data in this range"
-            body="Ingest findings, create cases, or select a broader time range to populate this report."
-            primary={range !== 'all' ? { label: 'Show all time', onClick: () => setRange('all'), icon: 'clock' } : undefined}
+            title="No analytics data yet"
+            body="Ingest findings or create cases to populate this report."
           />
         ))}
       </div>
 
-      {showInsights && <InsightsRail timeRange={range} onClose={() => setShowInsights(false)} />}
     </div>
   )
 }

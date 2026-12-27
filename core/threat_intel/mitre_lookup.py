@@ -32,7 +32,7 @@ def get_time_range(time_range: str) -> tuple[datetime, datetime]:
     elif time_range == "30d":
         start_time = end_time - timedelta(days=30)
     elif time_range == "all":
-        start_time = datetime(2000, 1, 1)
+        start_time = datetime(2000, 1, 1, tzinfo=end_time.tzinfo)
     else:
         start_time = end_time - timedelta(days=7)  # Default to 7 days
 

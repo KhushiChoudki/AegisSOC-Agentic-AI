@@ -1052,6 +1052,7 @@ export const workflowApi = {
     context?: string
     hypothesis?: string
     iterations?: number
+    max_cost_usd?: number
     approve_hypotheses?: boolean
   }) => api.post(`/workflows/${id}/execute`, params, { timeout: LLM_TIMEOUT }),
   reloadFiles: () => api.post('/workflows/reload'),

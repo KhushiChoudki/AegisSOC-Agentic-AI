@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.response.checkpoints import withdraw_for_run
+from core.response.checkpoints import raise_for_checkpoint, withdraw_for_run
 
 
 class FakeApprovals:
@@ -44,3 +44,45 @@ def test_asks_only_for_this_run_and_only_for_open_questions():
     status, run_id = approvals.asked_for
     assert run_id == "run-1"
     assert status.value == "pending"
+
+
+@pytest.mark.unit
+def test_agent_checkpoint_approval_avoids_workflow_run_foreign_key_and_is_idempotent():
+    class AgentApprovalStore:
+        def __init__(self):
+            self.actions = []
+
+        def list_actions(self, status=None, workflow_run_id=None):
+            return [
+                action
+                for action in self.actions
+                if (status is None or action.status == status.value)
+                and (
+                    workflow_run_id is None
+                    or action.workflow_run_id == workflow_run_id
+                )
+            ]
+
+        def create_action(self, **values):
+            action = SimpleNamespace(action_id="agent-approval", **values)
+            action.status = "pending"
+            self.actions.append(action)
+            return action
+
+    approvals = AgentApprovalStore()
+    args = {
+        "run_id": "8f9529a8-2451-4e6a-87fb-ac4803b11d17",
+        "checkpoint_id": "chk-response",
+        "title": "Approval required",
+        "description": "Approve response?",
+        "reason": "A human decision is required",
+        "agent_run": True,
+        "approvals": approvals,
+    }
+
+    assert raise_for_checkpoint(**args) is True
+    assert raise_for_checkpoint(**args) is False
+    action = approvals.actions[0]
+    assert action.workflow_run_id is None
+    assert action.parameters["agent_run_id"] == args["run_id"]
+    assert action.parameters["checkpoint_id"] == args["checkpoint_id"]

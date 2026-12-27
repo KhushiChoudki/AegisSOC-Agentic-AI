@@ -161,9 +161,12 @@ def _candidate_names(capability: str) -> Tuple[str, ...]:
 # An agent's prompt is rendered now rather than read from a file: the memory-palace
 # block depends on what is connected, so a stored copy would describe another run.
 def _prompt_for(agent_id: str) -> str:
-    from core.agents.manager import SOCAgentLibrary
+    # Use the same unified registry that custom workflow validation reads.
+    # SOCAgentLibrary.get_agent() only sees built-ins, so accepted custom agents
+    # otherwise fail later when the playbook is resolved for execution.
+    from core.agents.manager import AgentManager
 
-    profile = SOCAgentLibrary.get_agent(agent_id)
+    profile = AgentManager().agents.get(agent_id)
     if profile is None:
         raise UnknownPlaybook(f"phase names agent {agent_id}, which does not exist")
     return profile.system_prompt

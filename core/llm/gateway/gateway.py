@@ -18,7 +18,7 @@ from arq.connections import ArqRedis, RedisSettings
 from arq.jobs import DeserializationError
 
 from core.config import DEFAULT_REDIS_URL, get_settings
-from core.llm.defaults import DEFAULT_MODEL
+from core.llm.defaults import DEFAULT_MODEL, TRIAGE_MODEL, TRIAGE_PROVIDER_ID
 
 logger = logging.getLogger(__name__)
 
@@ -143,10 +143,10 @@ class LLMGateway:
         self,
         prompt: str,
         *,
-        model: str = DEFAULT_MODEL,
+        model: str = TRIAGE_MODEL,
         max_tokens: int = 2048,
         timeout: int = 90,
-        provider_id: Optional[str] = None,
+        provider_id: Optional[str] = TRIAGE_PROVIDER_ID,
     ) -> Optional[str]:
         """Enqueue a stateless triage call (highest priority)."""
         job = await self._pool.enqueue_job(

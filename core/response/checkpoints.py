@@ -13,10 +13,22 @@ def pending_for(run_id: str, checkpoint_id: str, approvals=None):
     from core.response.approval_service import ActionStatus, ApprovalService
 
     service = approvals or ApprovalService()
-    for action in service.list_actions(
-        status=ActionStatus.PENDING, workflow_run_id=run_id
-    ):
-        if (action.parameters or {}).get("checkpoint_id") == checkpoint_id:
+    linked = service.list_actions(status=ActionStatus.PENDING, workflow_run_id=run_id)
+    for action in linked:
+        parameters = getattr(action, "parameters", None) or {}
+        if (
+            getattr(action, "workflow_run_id", None) == run_id
+            and parameters.get("checkpoint_id") == checkpoint_id
+        ):
+            return action
+
+    # Agent-ledger run IDs have no workflow_runs row to satisfy the legacy FK.
+    # They keep their run ID in parameters and target, with workflow_run_id NULL.
+    for action in service.list_actions(status=ActionStatus.PENDING):
+        parameters = getattr(action, "parameters", None) or {}
+        if (
+            parameters.get("agent_run_id") == run_id
+        ) and parameters.get("checkpoint_id") == checkpoint_id:
             return action
     return None
 
@@ -32,6 +44,7 @@ def raise_for_checkpoint(
     reason: str,
     parameters: Optional[Dict[str, Any]] = None,
     phase_id: Optional[str] = None,
+    agent_run: bool = False,
     approvals=None,
 ) -> bool:
     from core.response.approval_service import ActionType, ApprovalService
@@ -49,8 +62,14 @@ def raise_for_checkpoint(
         reason=reason,
         evidence=[run_id],
         created_by="agent",
-        parameters={"checkpoint_id": checkpoint_id, **(parameters or {})},
-        workflow_run_id=run_id,
+        parameters={
+            "checkpoint_id": checkpoint_id,
+            **({"agent_run_id": run_id} if agent_run else {}),
+            **(parameters or {}),
+        },
+        # The agent ledger is not a WorkflowRun row; retaining this UUID here
+        # violates approval_actions' FK and leaves the checkpoint without a UI action.
+        workflow_run_id=None if agent_run else run_id,
         workflow_phase_id=phase_id,
     )
     logger.info("raised approval for %s at checkpoint %s", run_id, checkpoint_id)
@@ -65,9 +84,13 @@ def withdraw_for_run(run_id: str, reason: str, approvals=None) -> int:
     from core.response.approval_service import ActionStatus, ApprovalService
 
     service = approvals or ApprovalService()
-    open_ones = service.list_actions(
-        status=ActionStatus.PENDING, workflow_run_id=run_id
-    )
+    open_ones = [
+        action
+        for action in service.list_actions(status=ActionStatus.PENDING)
+        if (getattr(action, "parameters", None) or {}).get("agent_run_id") == run_id
+    ]
+    open_ones.extend(service.list_actions(status=ActionStatus.PENDING, workflow_run_id=run_id))
+    open_ones = list({action.action_id: action for action in open_ones}.values())
     for action in open_ones:
         service.reject_action(action.action_id, reason, rejected_by="agent")
     if open_ones:

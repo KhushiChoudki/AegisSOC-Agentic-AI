@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from core.config import get_settings
+from core.llm.defaults import TRIAGE_MODEL
 from core.llm.router.format import (
     anthropic_messages_to_openai,
     anthropic_tools_to_openai,
@@ -483,6 +484,18 @@ def provider_spec_from_row(row) -> ProviderSpec:
 
 
 def get_provider_spec(provider_id: Optional[str]) -> Optional[ProviderSpec]:
+    # The Docker/Bifrost deployment seeds its Gemini credential directly from
+    # GEMINI_API_KEY. It has no equivalent LLMProviderConfig row, so expose a
+    # synthetic provider spec for consumers that explicitly pin Gemini triage.
+    if provider_id == "gemini-env":
+        return ProviderSpec(
+            provider_id="gemini-env",
+            provider_type="gemini",
+            base_url=None,
+            api_key_ref=None,
+            default_model=TRIAGE_MODEL,
+            config={},
+        )
     try:
         from core.storage.connection import get_db_session
         from core.storage.models import LLMProviderConfig

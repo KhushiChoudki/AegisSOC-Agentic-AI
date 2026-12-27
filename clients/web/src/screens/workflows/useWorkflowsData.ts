@@ -60,7 +60,7 @@ export function useAgents() {
       .listAgents()
       .then((res) => {
         if (cancelled) return
-        const list = (res.data?.agents || []) as ApiAgent[]
+        const list = ((res.data?.agents || []) as ApiAgent[]).filter((agent) => agent.id !== 'threat_hunter')
         setRows(list.map(mapApiAgent))
         setPhase('ready')
       })
@@ -97,6 +97,7 @@ function loadAgentMeta(): Promise<Record<string, AgentMeta>> {
         const list = (res.data?.agents || []) as ApiAgent[]
         const map: Record<string, AgentMeta> = {}
         for (const a of list) {
+          if (a.id === 'threat_hunter') continue
           map[a.id] = { label: a.name || a.id, color: a.color || 'var(--accent)' }
         }
         return map

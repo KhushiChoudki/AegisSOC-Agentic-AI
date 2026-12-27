@@ -73,13 +73,14 @@ function AgentSequence({ agents }: { agents: string[] }) {
   )
 }
 
-type WfModal = { kind: 'run' | 'history' | 'edit' | 'delete' | 'details'; wf: Workflow }
+type WfModal = { kind: 'run' | 'history' | 'delete' | 'details'; wf: Workflow }
 
 function WorkflowCatalog({ goSettings }: { goSettings: ConsoleScreenProps['goSettings'] }) {
   const { rows, phase, error, reload } = useWorkflows()
   const [q, setQ] = useState('')
   const [modal, setModal] = useState<WfModal | null>(null)
   const [creating, setCreating] = useState<null | 'blank' | 'ai'>(null)
+  const [editingWorkflow, setEditingWorkflow] = useState<Workflow | null>(null)
   const close = () => setModal(null)
   const list: Workflow[] = q
     ? rows.filter((w) => w.name.toLowerCase().includes(q.toLowerCase()))
@@ -142,7 +143,7 @@ function WorkflowCatalog({ goSettings }: { goSettings: ConsoleScreenProps['goSet
                 <span className="flex-1" />
                 {w.source === 'custom' && (
                   <>
-                    <button className="btn ghost icon" title="Edit workflow" onClick={() => setModal({ kind: 'edit', wf: w })}><Icon name="edit" /></button>
+                    <button className="btn ghost icon" title="Edit workflow" onClick={() => setEditingWorkflow(w)}><Icon name="edit" /></button>
                     <button className="btn ghost icon danger" title="Delete workflow" onClick={() => setModal({ kind: 'delete', wf: w })}><Icon name="trash" /></button>
                   </>
                 )}
@@ -155,9 +156,9 @@ function WorkflowCatalog({ goSettings }: { goSettings: ConsoleScreenProps['goSet
       {modal?.kind === 'details' && <DetailsModal wf={modal.wf} onClose={close} />}
       {modal?.kind === 'run' && <RunModal wf={modal.wf} onClose={close} onStarted={() => setModal({ kind: 'history', wf: modal.wf })} />}
       {modal?.kind === 'history' && <HistoryModal wf={modal.wf} onClose={close} />}
-      {modal?.kind === 'edit' && <EditModal wf={modal.wf} onClose={close} onSaved={() => { close(); reload() }} />}
       {modal?.kind === 'delete' && <DeleteModal wf={modal.wf} onClose={close} onDeleted={() => { close(); reload() }} />}
       {creating && <WorkflowBuilder autoGenerate={creating === 'ai'} onClose={() => setCreating(null)} onSaved={() => { setCreating(null); reload() }} />}
+      {editingWorkflow && <WorkflowBuilder workflowId={editingWorkflow.id} onClose={() => setEditingWorkflow(null)} onSaved={() => { setEditingWorkflow(null); reload() }} />}
       {phase === 'ready' && rows.length === 0 && (
         <div className="px-[22px] pb-5">
           <button className="btn ghost" onClick={() => goSettings('ai-config')}><Icon name="gear" /> Configure AI models</button>
@@ -1964,46 +1965,6 @@ function runStatusColor(s: string): string {
   if (s === 'failed' || s === 'cancelled') return 'var(--crit)'
   if (s === 'paused') return 'var(--high)'
   return 'var(--med)' // running
-}
-
-function EditModal({ wf, onClose, onSaved }: { wf: Workflow; onClose: () => void; onSaved: () => void }) {
-  const [name, setName] = useState(wf.name)
-  const [description, setDescription] = useState(wf.desc)
-  const [useCase, setUseCase] = useState(wf.useCase)
-  const [triggers, setTriggers] = useState(wf.cmds.join('\n'))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const save = () => {
-    setBusy(true)
-    setError(null)
-    workflowApi
-      .updateCustom(wf.id, {
-        name: name.trim(),
-        description: description.trim(),
-        use_case: useCase.trim(),
-        trigger_examples: triggers.split('\n').map((t) => t.trim()).filter(Boolean),
-      })
-      .then(onSaved)
-      .catch((e) => { setError(errMsg(e)); setBusy(false) })
-  }
-
-  return (
-    <Popup open onClose={onClose} title={`Edit · ${wf.name}`}>
-      <div className="flex flex-col gap-3.5">
-        <Field label="Name" value={name} onChange={setName} />
-        <Field label="Description" value={description} onChange={setDescription} textarea />
-        <Field label="Use case" value={useCase} onChange={setUseCase} textarea />
-        <Field label="Trigger examples (one per line)" value={triggers} onChange={setTriggers} textarea mono />
-        <p className="text-[11.5px] text-tx-3">Phases and agent sequence are edited in the workflow builder.</p>
-        {error && <div className="text-[12.5px]" style={{ color: 'var(--crit)' }}>{error}</div>}
-        <div className="flex justify-end gap-2.5 pt-1">
-          <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy || !name.trim()} style={{ opacity: busy || !name.trim() ? 0.5 : 1 }} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
-        </div>
-      </div>
-    </Popup>
-  )
 }
 
 function DeleteModal({ wf, onClose, onDeleted }: { wf: Workflow; onClose: () => void; onDeleted: () => void }) {

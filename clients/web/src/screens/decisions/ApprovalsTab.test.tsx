@@ -2,7 +2,7 @@
    class instead, and before this the column simply read "—" for them. */
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
-import { checkpointChip } from './DecisionsScreen'
+import { checkpointChip, resolveDecisionTab } from './DecisionsScreen'
 import type { ApprovalAction } from './useDecisions'
 
 function action(over: Partial<ApprovalAction>): ApprovalAction {
@@ -31,5 +31,23 @@ describe('what a pending approval says it is waiting on', () => {
   it('falls back to a dash when the approval names neither', () => {
     render(checkpointChip(action({})))
     expect(screen.getByText('\u2014')).toBeInTheDocument()
+  })
+})
+
+describe('AI Decisions default tab', () => {
+  it('opens pending approvals when a workflow is waiting for approval', () => {
+    expect(resolveDecisionTab(null, 'ready', 1)).toBe('approvals')
+  })
+
+  it('opens approval history when only past approvals remain', () => {
+    expect(resolveDecisionTab(null, 'ready', 0, 3)).toBe('approvals')
+  })
+
+  it('keeps an explicitly selected tab', () => {
+    expect(resolveDecisionTab('pending', 'ready', 1)).toBe('pending')
+  })
+
+  it('shows feedback when there are no pending approvals', () => {
+    expect(resolveDecisionTab(null, 'ready', 0)).toBe('pending')
   })
 })

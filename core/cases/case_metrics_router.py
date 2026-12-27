@@ -21,6 +21,47 @@ ROUTER_META = RouterMeta(
 metrics_service = CaseMetricsService()
 
 
+def _case_mttd_seconds(case: Case, metrics: Optional[CaseMetrics]) -> Optional[float]:
+    """Use stored detection time, or the linked finding-to-case interval.
+
+    Older/imported cases may not have a CaseMetrics row. Their linked finding
+    timestamps still let us report a useful detection-to-case interval without
+    inventing analyst response data.
+    """
+    stored = getattr(metrics, "time_to_detect", None) if metrics else None
+    if stored and stored > 0:
+        return float(stored)
+
+    created_at = getattr(case, "created_at", None)
+    finding_times = [
+        finding.created_at
+        for finding in (getattr(case, "findings", None) or [])
+        if getattr(finding, "created_at", None) is not None
+    ]
+    if not created_at or not finding_times:
+        return None
+
+    earliest_finding = min(finding_times)
+    seconds = (created_at - earliest_finding).total_seconds()
+    return float(seconds) if seconds > 0 else None
+
+
+def _case_mttr_seconds(case: Case, metrics: Optional[CaseMetrics]) -> Optional[float]:
+    """Use stored resolution time or derive it for a resolved case."""
+    stored = getattr(metrics, "time_to_resolve", None) if metrics else None
+    if stored and stored > 0:
+        return float(stored)
+
+    if getattr(case, "status", None) not in ("resolved", "closed"):
+        return None
+    created_at = getattr(case, "created_at", None)
+    resolved_at = getattr(case, "updated_at", None)
+    if not created_at or not resolved_at:
+        return None
+    seconds = (resolved_at - created_at).total_seconds()
+    return float(seconds) if seconds > 0 else None
+
+
 @router.get("/dashboard")
 async def get_dashboard(
     start_date: Optional[datetime] = None, end_date: Optional[datetime] = None
@@ -122,18 +163,19 @@ async def get_mttr(
             .first()
         )
 
-        if metrics and metrics.time_to_resolve:
-            mttr_overall.append(metrics.time_to_resolve)
+        resolution_seconds = _case_mttr_seconds(case, metrics)
+        if resolution_seconds is not None:
+            mttr_overall.append(resolution_seconds)
 
             # By priority
             if case.priority not in mttr_by_priority:
                 mttr_by_priority[case.priority] = []
-            mttr_by_priority[case.priority].append(metrics.time_to_resolve)
+            mttr_by_priority[case.priority].append(resolution_seconds)
 
             # By date (for trends)
             date_key = case.created_at.strftime("%Y-%m-%d")
             mttr_by_date[date_key]["mttr"].append(
-                metrics.time_to_resolve / 3600
+                resolution_seconds / 3600
             )  # hours
 
             # Also add MTTD for trend comparison
@@ -272,7 +314,8 @@ async def get_mttd(
 
     cases = query.all()
 
-    # Calculate MTTD (time from creation to first response)
+    # Prefer explicit detection metrics. Imported cases can fall back to the
+    # interval between their oldest linked finding and case creation.
     mttd_by_priority = {}
     mttd_overall = []
 
@@ -283,12 +326,13 @@ async def get_mttd(
             .first()
         )
 
-        if metrics and metrics.time_to_respond:
-            mttd_overall.append(metrics.time_to_respond)
+        detection_seconds = _case_mttd_seconds(case, metrics)
+        if detection_seconds is not None:
+            mttd_overall.append(detection_seconds)
 
             if case.priority not in mttd_by_priority:
                 mttd_by_priority[case.priority] = []
-            mttd_by_priority[case.priority].append(metrics.time_to_respond)
+            mttd_by_priority[case.priority].append(detection_seconds)
 
     # Calculate averages
     avg_mttd = sum(mttd_overall) / len(mttd_overall) if mttd_overall else 0
@@ -453,9 +497,10 @@ async def get_all_analyst_performance(
                 .first()
             )
 
-            if metrics and metrics.time_to_resolve:
+            resolution_seconds = _case_mttr_seconds(case, metrics)
+            if resolution_seconds is not None:
                 analyst_data[assignee]["resolution_times"].append(
-                    metrics.time_to_resolve / 3600  # Convert to hours
+                    resolution_seconds / 3600  # Convert to hours
                 )
 
     # Calculate averages

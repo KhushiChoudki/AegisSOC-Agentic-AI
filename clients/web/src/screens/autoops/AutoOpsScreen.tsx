@@ -23,7 +23,7 @@ const KPIS: KpiDef[] = [
   { key: 'failed', label: 'Failed', statuses: ['failed'], value: (s) => s.failed, color: 'var(--crit)', note: 'errored out' },
 ]
 
-export default function AutoOpsScreen({ openChat, go, goSettings, setViewFull }: ConsoleScreenProps) {
+export default function AutoOpsScreen({ openChat, go, setViewFull }: ConsoleScreenProps) {
   const {
     status, investigations, phase, error, notice, busy,
     reload, clearError, clearNotice,
@@ -131,8 +131,7 @@ export default function AutoOpsScreen({ openChat, go, goSettings, setViewFull }:
             icon="bot"
             title="Auto Ops is disabled"
             body="You can queue investigations from findings, but agents will not run until autonomous investigation is enabled."
-            primary={{ label: 'Open Auto Investigate settings', onClick: () => goSettings('autoinvestigate'), icon: 'gear' }}
-            secondary={{ label: 'Enable now', onClick: toggleEnabled, icon: 'bolt' }}
+            primary={{ label: 'Enable now', onClick: toggleEnabled, icon: 'bolt' }}
           />
         </div>
       )}

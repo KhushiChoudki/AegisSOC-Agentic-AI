@@ -29,6 +29,15 @@ function renderConsole(path = '/dashboard') {
 
 // Literals are inlined below because vi.mock is hoisted.
 vi.mock('../services/api', () => ({
+  default: {
+    get: () => Promise.resolve({
+      data: {
+        nodes: [{ id: 'ip-10.0.0.8', label: '10.0.0.8', type: 'ip', severity: 'high', findingCount: 2, metadata: { findings: ['f-1', 'f-2'] } }],
+        links: [],
+        metadata: { total_findings: 2, unique_entities: 1, relationships: 0 },
+      },
+    }),
+  },
   casesApi: {
     getAll: () =>
       Promise.resolve({
@@ -119,6 +128,7 @@ vi.mock('../services/api', () => ({
     submitFeedback: vi.fn(() => Promise.resolve({})),
   },
   approvalsApi: {
+    list: vi.fn(() => Promise.resolve({ data: { actions: [] } })),
     listPending: vi.fn(() => Promise.resolve({ data: { actions: [] } })),
     approve: vi.fn(() => Promise.resolve({})),
     reject: vi.fn(() => Promise.resolve({})),
@@ -232,7 +242,8 @@ describe('SocConsole', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }))
     expect(await screen.findByText(/events$/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'Entity Graph' }))
-    expect(screen.getByText('No entity graph yet')).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: 'Entity relationship graph' })).toBeInTheDocument()
+    expect(screen.getByText('10.0.0.8')).toBeInTheDocument()
   })
 
   it('restores and clears versioned findings preferences', async () => {
@@ -373,11 +384,35 @@ describe('SocConsole', () => {
     renderConsole()
     fireEvent.click(await screen.findByRole('button', { name: 'AI Decisions (2 waiting)' }))
 
-    const approvals = await screen.findByRole('tab', { name: 'Pending Approvals (2)' })
+    const approvals = await screen.findByRole('tab', { name: 'Approvals (2)' })
     expect(approvals).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: /^Pending \(/ })).toHaveAttribute('aria-selected', 'false')
     expect(screen.getByText('isolate_host: host1')).toBeInTheDocument()
     vi.mocked(approvalsApi.listPending).mockResolvedValue({ data: { actions: [] } } as never)
+  })
+
+  it('shows approved response phases in approval history with summary stats', async () => {
+    vi.mocked(approvalsApi.list).mockResolvedValue({
+      data: { actions: [{
+        action_id: 'action-response-approved',
+        action_type: 'workflow_phase',
+        title: 'Approval required: inv-phishing',
+        target: 'run-phishing',
+        status: 'approved',
+        approved_by: 'analyst',
+        approved_at: '2026-12-27T12:00:00Z',
+        parameters: { agent_run_id: 'run-phishing', checkpoint_id: 'chk-response-planning', investigation_id: 'inv-phishing' },
+      }] },
+    } as never)
+
+    renderConsole('/decisions?tab=approvals')
+
+    expect(await screen.findByLabelText('Approval statistics')).toBeInTheDocument()
+    expect(screen.getByLabelText('Workflow approval statistics')).toHaveTextContent('Workflow phases approved')
+    fireEvent.click(screen.getByRole('tab', { name: 'Approved (1)' }))
+    expect(screen.getByText('Approval required: inv-phishing')).toBeInTheDocument()
+    expect(screen.getByText('Approved by analyst')).toBeInTheDocument()
+    vi.mocked(approvalsApi.list).mockResolvedValue({ data: { actions: [] } } as never)
   })
 
   // …and an unbadged click keeps landing on the feedback queue, which is what
@@ -387,7 +422,7 @@ describe('SocConsole', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AI Decisions' }))
 
     expect(await screen.findByRole('tab', { name: /^Pending \(/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: 'Pending Approvals (0)' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('tab', { name: 'Approvals (0)' })).toHaveAttribute('aria-selected', 'false')
   })
 
   // The detail view returns before the tab list renders, so a badged click
@@ -408,7 +443,7 @@ describe('SocConsole', () => {
     // now the badge: the approvals queue must actually appear
     fireEvent.click(screen.getByRole('button', { name: 'AI Decisions (1 waiting)' }))
 
-    expect(await screen.findByRole('tab', { name: 'Pending Approvals (1)' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('tab', { name: 'Approvals (1)' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('isolate_host: host1')).toBeInTheDocument()
     expect(screen.queryByText(/no longer in the current list/)).toBeNull()
     vi.mocked(approvalsApi.listPending).mockResolvedValue({ data: { actions: [] } } as never)
@@ -420,7 +455,7 @@ describe('SocConsole', () => {
   it('moves off the approvals tab when the badge is gone', async () => {
     renderConsole('/decisions?tab=approvals')
 
-    expect(await screen.findByRole('tab', { name: 'Pending Approvals (0)' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('tab', { name: 'Approvals (0)' })).toHaveAttribute('aria-selected', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'AI Decisions' }))
 
     expect(await screen.findByRole('tab', { name: /^Pending \(/ })).toHaveAttribute('aria-selected', 'true')

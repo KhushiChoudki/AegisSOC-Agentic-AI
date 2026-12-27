@@ -348,6 +348,11 @@ async def execute_workflow(
             status_code=404,
             detail=f"Workflow not found: {workflow_id}",
         )
+    if not workflow.metadata.get("enabled", True):
+        raise HTTPException(
+            status_code=410,
+            detail=f"Workflow is disabled: {workflow_id}",
+        )
 
     parameters = {k: v for k, v in request.model_dump().items() if v is not None}
 

@@ -52,29 +52,11 @@ phases:
     name: "Cross-Cloud Correlation"
     tools: [list_findings, create_case, get_technique_rollup, nearest_neighbors]
     instructions: |
-      Link cloud events across providers, accounts and tenants. Identify identity
-      blast-radius and cross-account or cross-tenant pivot attempts.
-
-      1. Gather the findings from the previous step and search for correlated
-         alerts via `list_findings`
-      2. Correlate by identity blast-radius:
-         - Compromised IAM user/role -> assumed roles in other accounts (AWS STS)
-         - Compromised Entra user -> guest access in other tenants, B2B collaborations
-         - Compromised GCP service account -> cross-project IAM bindings
-      3. Detect cross-account and cross-tenant pivot attempts:
-         - STS `AssumeRole` / `AssumeRoleWithSAML` / `AssumeRoleWithWebIdentity`
-           to external accounts
-         - Entra invitations to external domains
-         - GCP IAM policy changes granting external principals
-      4. Correlate control-plane API calls with data-plane exfiltration:
-         - Match `PutBucketPolicy` / `SetContainerACL` with subsequent large transfers
-         - Match `CreateAccessKey` with immediate API usage from new IPs
-      5. Assess blast radius by IAM trust boundaries and resource hierarchy
-      6. Score correlation strength:
-         - Time proximity (within minutes/hours): +0.2
-         - Entity overlap (shared roles, service accounts, source IPs): +0.3
-         - Cross-account/tenant technique chain: +0.4
-      7. Group correlated alerts into a case via `create_case`
+      Use prior evidence and `list_findings` to link alerts across tenants and
+      providers. Trace AWS STS roles, Entra guests, and GCP IAM bindings. Link
+      role, policy, or key changes to later data-plane activity. Assess blast
+      radius from time, shared entities, and technique chains. Cite evidence and
+      gaps; group supported alerts with `create_case`.
 
   - id: attack-mapping
     agent: mitre_analyst

@@ -148,7 +148,7 @@ async def approve_action(
 ):
     """Approve a pending action.
 
-    If the action is linked to a paused workflow run, the run resumes
+    If the action is linked to a paused workflow or agent run, it resumes
     automatically and the resume result is included in the response.
     """
     from core.workflows.run_resume import resume_run
@@ -167,9 +167,10 @@ async def approve_action(
         "resume_result": None,
     }
 
-    if updated.workflow_run_id:
+    resume_id = updated.workflow_run_id or (updated.parameters or {}).get("agent_run_id")
+    if resume_id:
         response["resume_result"] = await resume_run(
-            updated.workflow_run_id, action_id, approved_by
+            str(resume_id), action_id, approved_by
         )
 
     return response
@@ -204,9 +205,10 @@ async def reject_action(
         "resume_result": None,
     }
 
-    if updated.workflow_run_id:
+    resume_id = updated.workflow_run_id or (updated.parameters or {}).get("agent_run_id")
+    if resume_id:
         response["resume_result"] = await resume_run(
-            updated.workflow_run_id, action_id, rejected_by
+            str(resume_id), action_id, rejected_by
         )
 
     return response

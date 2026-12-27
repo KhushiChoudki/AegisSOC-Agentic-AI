@@ -15,6 +15,12 @@ from core.config import get_settings
 
 DEFAULT_MODEL: str = get_settings().default_model
 
+# Automated alert triage is pinned to the Gemini provider. Keep this separate
+# from DEFAULT_MODEL so changing chat or investigation defaults cannot send
+# triage back through Claude or another configured provider.
+TRIAGE_PROVIDER_ID = "gemini-env"
+TRIAGE_MODEL = "gemini/gemini-3.5-flash-lite"
+
 # Anthropic models that reject the legacy extended-thinking shape
 # thinking={"type": "enabled", "budget_tokens": N} with a 400 and instead
 # require adaptive thinking + output_config.effort (Opus 4.7/4.8, Fable 5,
